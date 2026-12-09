@@ -52,7 +52,7 @@ export const GAMEPASS_CATALOG: GamepassDefinition[] = [
     id: 'pass_world_key',
     name: 'All-Worlds Portal Key',
     tagline: 'Universal Realm Access',
-    description: 'Unlocks all 4 world arenas immediately, bypassing Wave 5 Boss requirements.',
+    description: 'Unlocks all 4 world arenas immediately, bypassing 50-layer unlock requirements.',
     costApexTokens: 25,
     accentColor: '#fb923c',
   },
@@ -66,39 +66,18 @@ export const GAMEPASS_CATALOG: GamepassDefinition[] = [
   },
 ];
 
-export type ApexBundleId =
-  | 'crate_legendary_pack'
-  | 'crate_apex_vault'
-  | 'pack_gold_mega'
-  | 'pack_gems_mega'
-  | 'pack_luck_elixir';
+export type ApexBundleId = 'pack_gold_mega' | 'pack_gems_mega' | 'pack_luck_elixir';
 
 export interface ApexBundleDefinition {
   id: ApexBundleId;
   name: string;
-  category: 'crate' | 'boost';
+  category: 'boost';
   description: string;
   costApexTokens: number;
   accentColor: string;
 }
 
 export const APEX_BUNDLE_CATALOG: ApexBundleDefinition[] = [
-  {
-    id: 'crate_legendary_pack',
-    name: 'Legendary+ 3-Spell Crate',
-    category: 'crate',
-    description: 'Unlocks and grants 3 random Legendary, Mythic, Secret, or Godly spells.',
-    costApexTokens: 4,
-    accentColor: '#f59e0b',
-  },
-  {
-    id: 'crate_apex_vault',
-    name: 'Apex Anomaly Vault',
-    category: 'crate',
-    description: 'Guarantees 1 undiscovered Apex-tier spell plus 2 Primordial-tier spells.',
-    costApexTokens: 8,
-    accentColor: '#fef08a',
-  },
   {
     id: 'pack_gold_mega',
     name: 'Royal Gold Chest',

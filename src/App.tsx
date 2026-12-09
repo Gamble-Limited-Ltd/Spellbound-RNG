@@ -3,20 +3,26 @@ import { ApexShopModal } from './components/ApexShopModal';
 import { GameHUD } from './components/GameHUD';
 import { GiftTokensModal } from './components/GiftTokensModal';
 import { LoadoutModal } from './components/LoadoutModal';
+import { QuestsModal } from './components/QuestsModal';
 import { RollStationModal } from './components/RollStationModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShopGearModal } from './components/ShopGearModal';
+import { SpellIndexModal } from './components/SpellIndexModal';
 import { TravelModal } from './components/TravelModal';
-import { type ApexTokenRewardType, UpgradesModal } from './components/UpgradesModal';
+import { ArcaneButton } from './components/ui/ArcaneButton';
+import { UpgradesModal } from './components/UpgradesModal';
 import { SpellboundGameEngine } from './game/engine';
 import type { ApexBundleDefinition, GamepassDefinition } from './shared/apexShop';
-import { getSpellsByRarity } from './shared/spells';
+import { getNextLockedArea, isAreaUnlocked } from './shared/areas';
+import { evaluateQuest, QUEST_CATALOG } from './shared/quests';
+import { SPELL_MAP } from './shared/spells';
 import {
   type AccountMode,
   createDevProgress,
   giftApexTokensToStandardSave,
   loadActiveAccountMode,
   loadProgressForMode,
+  mergeRolledSpells,
   resetProgressForMode,
   saveActiveAccountMode,
   saveProgressForMode,
@@ -35,8 +41,8 @@ import type {
   GameSettings,
   HudSnapshot,
   InteractionPrompt,
+  PendingRollOffer,
   PlayerProgressState,
-  SpellDefinition,
 } from './shared/types';
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -47,11 +53,23 @@ const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
 };
 
+function clampSettingNum(val: unknown, fallback: number, min: number, max: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.min(max, Math.max(min, val));
+}
+
 function loadSavedSettings(): GameSettings {
   try {
     const raw = localStorage.getItem('spellbound_rng_settings');
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    return {
+      mouseSensitivity: clampSettingNum(parsed.mouseSensitivity, DEFAULT_SETTINGS.mouseSensitivity, 0.3, 2.5),
+      invertY: typeof parsed.invertY === 'boolean' ? parsed.invertY : DEFAULT_SETTINGS.invertY,
+      cameraFov: clampSettingNum(parsed.cameraFov, DEFAULT_SETTINGS.cameraFov, 55, 90),
+      audioVolume: clampSettingNum(parsed.audioVolume, DEFAULT_SETTINGS.audioVolume, 0, 1),
+      muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -64,6 +82,7 @@ type ActiveModal =
   | 'index'
   | 'gear'
   | 'upgrades'
+  | 'quests'
   | 'travel'
   | 'shop'
   | 'tokens'
@@ -73,38 +92,59 @@ export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SpellboundGameEngine | null>(null);
 
-  const [initialMode] = useState<AccountMode>(() => loadActiveAccountMode());
-  const [accountMode, setAccountMode] = useState<AccountMode>(initialMode);
-  const [initialLoad] = useState(() => loadProgressForMode(initialMode));
+  // Always start in standard mode; dev mode is only activated after server session verification
+  const [accountMode, setAccountMode] = useState<AccountMode>('standard');
+  const [isDevAuthorized, setIsDevAuthorized] = useState(false);
+  const [devToolsEnabled, setDevToolsEnabled] = useState(false);
+  const [initialLoad] = useState(() => loadProgressForMode('standard'));
   const [progress, setProgress] = useState<PlayerProgressState>(initialLoad.progress);
   const [hasExistingSave, setHasExistingSave] = useState<boolean>(initialLoad.hasSave);
+  const [saveWarning, setSaveWarning] = useState<string | null>(
+    initialLoad.corrupted
+      ? 'Corrupted local save data was repaired back to safe starter defaults.'
+      : null,
+  );
   const [settings, setSettings] = useState<GameSettings>(loadSavedSettings);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
+  const [isRollInProgress, setIsRollInProgress] = useState(false);
   const [showWelcome, setShowWelcome] = useState(true);
 
-  const [hud, setHud] = useState<HudSnapshot>({
-    sceneId: 'wizard_tower',
-    hp: 130,
-    maxHp: 130,
-    shield: 0,
-    maxShield: 130,
-    activeSlot: 0,
-    cooldowns: [0, 0, 0, 0, 0, 0],
-    maxCooldowns: [0.45, 1, 1, 1, 1, 1],
-    wave: 0,
-    waveStatus: 'idle',
-    intermissionTimer: 0,
-    enemiesRemaining: 0,
-    boss: null,
-    nearbyPrompt: null,
-    pointerLocked: false,
-    dashCooldown: 0,
-    dashMaxCooldown: 2.6,
-    activeSummonCount: 0,
-    effectiveDamagePct: 0,
-    effectiveLuck: 1,
-    effectiveCritPct: 14,
-    effectiveCdrPct: 0,
+  const initialEngineProgressRef = useRef(initialLoad.progress);
+  const initialEngineSettingsRef = useRef(settings);
+
+  const [hud, setHud] = useState<HudSnapshot>(() => {
+    const startNextArea = getNextLockedArea(initialLoad.progress);
+    return {
+      sceneId: 'wizard_tower',
+      hp: 130,
+      maxHp: 130,
+      shield: 0,
+      maxShield: 130,
+      activeSlot: 0,
+      cooldowns: [0, 0, 0, 0, 0, 0],
+      maxCooldowns: [0.45, 1, 1, 1, 1, 1],
+      wave: 0,
+      waveStatus: 'idle',
+      intermissionTimer: 0,
+      enemiesRemaining: 0,
+      boss: null,
+      nearbyPrompt: null,
+      pointerLocked: false,
+      dashCooldown: 0,
+      dashMaxCooldown: 2.6,
+      activeSummonCount: 0,
+      effectiveDamagePct: 0,
+      effectiveLuck: 1,
+      effectiveCritPct: 14,
+      effectiveCdrPct: 0,
+      hubLocationLabel: 'Central Shared Hub',
+      currentPlotSlotIndex: null,
+      currentPlotIsOwner: false,
+      towerLayer: initialLoad.progress.towerLayer ?? 0,
+      nextAreaLayer: startNextArea ? startNextArea.requiredLayer : null,
+      isInMiddleArena: false,
+      activeCombatArea: initialLoad.progress.selectedHubWorld ?? 'whispering_glade',
+    };
   });
 
   const handleInteractRef = useRef<(prompt: InteractionPrompt) => void>(() => {});
@@ -115,6 +155,8 @@ export default function App() {
       killDelta: number,
       waveReached?: number,
       areaId?: ArenaAreaId,
+      layerDelta?: number,
+      unlockedAreaId?: ArenaAreaId,
     ) => void
   >(() => {});
 
@@ -123,15 +165,29 @@ export default function App() {
       setActiveModal('roll');
     } else if (prompt.type === 'loadout_tome') {
       setActiveModal('loadout');
+    } else if (prompt.type === 'equipment_station') {
+      setActiveModal('gear');
+    } else if (prompt.type === 'gem_station') {
+      setActiveModal('upgrades');
     }
   };
 
-  handleRewardRef.current = (goldDelta, gemDelta, killDelta, waveReached, areaId) => {
+  handleRewardRef.current = (
+    goldDelta,
+    gemDelta,
+    killDelta,
+    waveReached,
+    areaId,
+    layerDelta,
+    unlockedAreaId,
+  ) => {
     setProgress((prev) => ({
       ...prev,
-      gold: prev.gold + goldDelta,
-      gems: prev.gems + gemDelta,
-      totalKills: prev.totalKills + killDelta,
+      gold: prev.gold + Math.max(0, Math.round(goldDelta)),
+      gems: prev.gems + Math.max(0, Math.round(gemDelta)),
+      totalKills: prev.totalKills + Math.max(0, Math.round(killDelta)),
+      towerLayer: (prev.towerLayer ?? 0) + Math.max(0, Math.round(layerDelta ?? 0)),
+      selectedHubWorld: unlockedAreaId ?? prev.selectedHubWorld,
       highestWaveArea1:
         waveReached !== undefined && (!areaId || areaId === 'whispering_glade')
           ? Math.max(prev.highestWaveArea1, waveReached)
@@ -155,19 +211,51 @@ export default function App() {
     const container = canvasMountRef.current;
     if (!container) return;
 
-    const engine = new SpellboundGameEngine(container, initialLoad.progress, loadSavedSettings(), {
-      onHudUpdate: (snapshot) => setHud(snapshot),
-      onInteract: (prompt) => handleInteractRef.current(prompt),
-      onRewardEarned: (gold, gems, kills, waveReached, areaId) =>
-        handleRewardRef.current(gold, gems, kills, waveReached, areaId),
-    });
+    const engine = new SpellboundGameEngine(
+      container,
+      initialEngineProgressRef.current,
+      initialEngineSettingsRef.current,
+      {
+        onHudUpdate: (snapshot) => setHud(snapshot),
+        onInteract: (prompt) => handleInteractRef.current(prompt),
+        onRewardEarned: (gold, gems, kills, waveReached, areaId, layerDelta, unlockedAreaId) =>
+          handleRewardRef.current(gold, gems, kills, waveReached, areaId, layerDelta, unlockedAreaId),
+      },
+    );
 
     engineRef.current = engine;
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [initialLoad.progress]);
+  }, []);
+
+  // Verify dev authorization against server session on startup
+  useEffect(() => {
+    let active = true;
+    fetch('/api/dev-auth/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { authorized?: boolean; devToolsEnabled?: boolean } | null) => {
+        if (!active || !data) return;
+        const auth = Boolean(data.authorized);
+        setIsDevAuthorized(auth);
+        setDevToolsEnabled(Boolean(data.devToolsEnabled));
+        if (auth && loadActiveAccountMode() === 'dev') {
+          const devLoaded = loadProgressForMode('dev');
+          setAccountMode('dev');
+          setProgress(devLoaded.progress);
+          setHasExistingSave(devLoaded.hasSave);
+        } else if (!auth && loadActiveAccountMode() === 'dev') {
+          saveActiveAccountMode('standard');
+        }
+      })
+      .catch(() => {
+        // Offline / server unavailable: remain strictly on standard save
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     engineRef.current?.syncProgress(progress);
@@ -197,7 +285,15 @@ export default function App() {
         return;
       }
 
-      // Ignore hotkeys when typing in search input
+      // Prevent closing or hotkeys while a roll animation is in flight
+      if (activeModal === 'roll' && isRollInProgress) {
+        if (e.code === 'Escape' || e.code === 'KeyR') {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      // Ignore hotkeys when typing in search/secret input
       if (
         document.activeElement &&
         ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)
@@ -223,6 +319,9 @@ export default function App() {
       } else if (e.code === 'KeyU') {
         e.preventDefault();
         setActiveModal((prev) => (prev === 'upgrades' ? 'none' : 'upgrades'));
+      } else if (e.code === 'KeyQ') {
+        e.preventDefault();
+        setActiveModal((prev) => (prev === 'quests' ? 'none' : 'quests'));
       } else if (e.code === 'KeyM') {
         e.preventDefault();
         setActiveModal((prev) => (prev === 'travel' ? 'none' : 'travel'));
@@ -236,7 +335,7 @@ export default function App() {
         setActiveModal('none');
       }
     },
-    [activeModal, hud.sceneId, showWelcome],
+    [activeModal, hud.sceneId, isRollInProgress, showWelcome],
   );
 
   useEffect(() => {
@@ -244,24 +343,51 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleGlobalKey);
   }, [handleGlobalKey]);
 
-  const handleSpellsRolled = (spells: SpellDefinition[]) => {
+  const handleRollCompleted = (offers: PendingRollOffer[]) => {
+    setProgress((prev) => ({
+      ...prev,
+      pendingRollOffers: offers,
+      totalRolls: prev.totalRolls + offers.length,
+    }));
+  };
+
+  const handlePurchasePedestalOffers = (offerIds: string[]) => {
+    if (offerIds.length === 0) return;
+    const wantedSet = new Set(offerIds);
     setProgress((prev) => {
-      const now = Date.now();
-      const newOwned = spells.map((sp, i) => ({
-        instanceId: `roll_${now}_${i}_${Math.random().toString(36).slice(2, 7)}`,
-        spellId: sp.id,
-        obtainedAt: now,
-      }));
+      const currentOffers = prev.pendingRollOffers ?? [];
+      let remainingGold = prev.gold;
+      const boughtSpells = [];
+      const boughtIds = new Set<string>();
       const discovered = new Set(prev.discoveredSpellIds);
-      for (const sp of spells) discovered.add(sp.id);
+
+      for (const offer of currentOffers) {
+        if (!wantedSet.has(offer.offerId) || offer.purchased) continue;
+        if (remainingGold < offer.priceGold) continue;
+        const spell = SPELL_MAP[offer.spellId];
+        if (!spell) continue;
+        remainingGold -= offer.priceGold;
+        boughtIds.add(offer.offerId);
+        boughtSpells.push(spell);
+        discovered.add(spell.id);
+      }
+
+      if (boughtIds.size === 0) return prev;
 
       return {
         ...prev,
-        ownedSpells: [...prev.ownedSpells, ...newOwned],
+        gold: remainingGold,
+        ownedSpells: mergeRolledSpells(prev.ownedSpells, boughtSpells),
         discoveredSpellIds: Array.from(discovered),
-        totalRolls: prev.totalRolls + spells.length,
+        pendingRollOffers: currentOffers.map((o) =>
+          boughtIds.has(o.offerId) ? { ...o, purchased: true } : o,
+        ),
       };
     });
+  };
+
+  const handlePurchasePedestalOffer = (offerId: string) => {
+    handlePurchasePedestalOffers([offerId]);
   };
 
   const handleUpgradeRollStat = (stat: 'luck' | 'rollSpeed' | 'rollMultiplier') => {
@@ -292,6 +418,9 @@ export default function App() {
   const handleEquipSpell = (slotIndex: number, spellId: string | null) => {
     setProgress((prev) => {
       if (slotIndex < 0 || slotIndex >= prev.unlockedSlots) return prev;
+      if (spellId !== null && !prev.ownedSpells.some((s) => s.spellId === spellId)) {
+        return prev;
+      }
       const next = [...prev.equippedSpellIds];
       next[slotIndex] = spellId;
       return { ...prev, equippedSpellIds: next };
@@ -400,7 +529,7 @@ export default function App() {
   };
 
   const handleGiftToStandardSave = (amount: number): number | null => {
-    if (accountMode !== 'dev') return null;
+    if (accountMode !== 'dev' || !isDevAuthorized) return null;
     const clean = Math.max(1, Math.floor(amount));
     if ((progress.apexTokens ?? 0) < clean) return null;
     const newStandardBalance = giftApexTokensToStandardSave(clean);
@@ -412,7 +541,7 @@ export default function App() {
   };
 
   const handleMintGiftCodeSuccess = (amount: number) => {
-    if (accountMode !== 'dev') return;
+    if (accountMode !== 'dev' || !isDevAuthorized) return;
     setProgress((prev) => ({
       ...prev,
       apexTokens: Math.max(0, (prev.apexTokens ?? 0) - amount),
@@ -425,48 +554,6 @@ export default function App() {
       ...prev,
       apexTokens: (prev.apexTokens ?? 0) + clean,
     }));
-  };
-
-  const handleSpendApexTokenShrine = (reward: ApexTokenRewardType) => {
-    setProgress((prev) => {
-      const tokens = prev.apexTokens ?? 0;
-      if (reward === 'gold_pack') {
-        if (tokens < 1) return prev;
-        return { ...prev, apexTokens: tokens - 1, gold: prev.gold + 25_000 };
-      }
-      if (reward === 'gem_pack') {
-        if (tokens < 1) return prev;
-        return { ...prev, apexTokens: tokens - 1, gems: prev.gems + 100 };
-      }
-      if (reward === 'luck_surge') {
-        if (tokens < 2) return prev;
-        return { ...prev, apexTokens: tokens - 2, luckLevel: prev.luckLevel + 5 };
-      }
-      if (reward === 'apex_spell') {
-        if (tokens < 5) return prev;
-        const apexPool = getSpellsByRarity('Apex');
-        const discoveredSet = new Set(prev.discoveredSpellIds);
-        const undiscovered = apexPool.filter((s) => !discoveredSet.has(s.id));
-        const candidates = undiscovered.length > 0 ? undiscovered : apexPool;
-        const chosen = candidates[Math.floor(Math.random() * candidates.length)];
-        if (!chosen) return prev;
-        discoveredSet.add(chosen.id);
-        return {
-          ...prev,
-          apexTokens: tokens - 5,
-          ownedSpells: [
-            ...prev.ownedSpells,
-            {
-              instanceId: `apex_shrine_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              spellId: chosen.id,
-              obtainedAt: Date.now(),
-            },
-          ],
-          discoveredSpellIds: Array.from(discoveredSet),
-        };
-      }
-      return prev;
-    });
   };
 
   const handleBuyGamepass = (pass: GamepassDefinition) => {
@@ -483,7 +570,7 @@ export default function App() {
     });
   };
 
-  const handleBuyApexBundle = (bundle: ApexBundleDefinition): SpellDefinition[] | string | null => {
+  const handleBuyApexBundle = (bundle: ApexBundleDefinition): string | null => {
     if ((progress.apexTokens ?? 0) < bundle.costApexTokens) return null;
 
     if (bundle.id === 'pack_gold_mega') {
@@ -522,52 +609,11 @@ export default function App() {
       return 'Permanently increased Roll Luck by +5 Levels!';
     }
 
-    const granted: SpellDefinition[] = [];
-    if (bundle.id === 'crate_legendary_pack') {
-      const pool = [
-        ...getSpellsByRarity('Legendary'),
-        ...getSpellsByRarity('Mythic'),
-        ...getSpellsByRarity('Secret'),
-        ...getSpellsByRarity('Godly'),
-      ];
-      for (let i = 0; i < 3; i++) {
-        granted.push(pool[Math.floor(Math.random() * pool.length)]);
-      }
-    } else if (bundle.id === 'crate_apex_vault') {
-      const apexPool = getSpellsByRarity('Apex');
-      const primPool = getSpellsByRarity('Primordial');
-      const discovered = new Set(progress.discoveredSpellIds);
-      const undiscoveredApex = apexPool.filter((s) => !discovered.has(s.id));
-      const apexCandidates = undiscoveredApex.length > 0 ? undiscoveredApex : apexPool;
-      granted.push(apexCandidates[Math.floor(Math.random() * apexCandidates.length)]);
-      granted.push(primPool[Math.floor(Math.random() * primPool.length)]);
-      granted.push(primPool[Math.floor(Math.random() * primPool.length)]);
-    }
-
-    setProgress((prev) => {
-      if ((prev.apexTokens ?? 0) < bundle.costApexTokens) return prev;
-      const now = Date.now();
-      const discoveredSet = new Set(prev.discoveredSpellIds);
-      const addedRecords = granted.map((sp, i) => {
-        discoveredSet.add(sp.id);
-        return {
-          instanceId: `crate_${now}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-          spellId: sp.id,
-          obtainedAt: now,
-        };
-      });
-      return {
-        ...prev,
-        apexTokens: (prev.apexTokens ?? 0) - bundle.costApexTokens,
-        ownedSpells: [...prev.ownedSpells, ...addedRecords],
-        discoveredSpellIds: Array.from(discoveredSet),
-      };
-    });
-
-    return granted;
+    return null;
   };
 
   const handleSwitchAccountMode = (nextMode: AccountMode) => {
+    if (nextMode === 'dev' && !isDevAuthorized) return;
     saveProgressForMode(accountMode, progress);
     saveActiveAccountMode(nextMode);
     const loaded = loadProgressForMode(nextMode);
@@ -577,10 +623,80 @@ export default function App() {
     engineRef.current?.switchScene('wizard_tower');
   };
 
+  const handleAuthorizeDev = async (secret: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const resp = await fetch('/api/dev-auth/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.authorized) {
+        return { ok: false, error: data?.error ?? 'Invalid secret.' };
+      }
+      setIsDevAuthorized(true);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Failed to reach authentication server.' };
+    }
+  };
+
+  const handleLogoutDev = async () => {
+    try {
+      await fetch('/api/dev-auth/logout', { method: 'POST' });
+    } catch {
+      // ignore network failure
+    }
+    setIsDevAuthorized(false);
+    if (accountMode === 'dev') {
+      handleSwitchAccountMode('standard');
+    }
+  };
+
   const handleRefillDevKit = () => {
-    if (accountMode !== 'dev') return;
+    if (accountMode !== 'dev' || !isDevAuthorized) return;
     const maxed = createDevProgress();
     setProgress(maxed);
+  };
+
+  const handleClaimQuest = (questId: string) => {
+    const quest = QUEST_CATALOG.find((q) => q.id === questId);
+    if (!quest) return;
+    setProgress((prev) => {
+      const status = evaluateQuest(quest, prev);
+      if (!status.claimable) return prev;
+      return {
+        ...prev,
+        gold: prev.gold + quest.rewardGold,
+        gems: prev.gems + quest.rewardGems,
+        claimedQuestIds: [...(prev.claimedQuestIds ?? []), quest.id],
+      };
+    });
+  };
+
+  const handleSelectHubWorld = (areaId: ArenaAreaId) => {
+    setProgress((prev) => {
+      if (!isAreaUnlocked(areaId, prev)) return prev;
+      return {
+        ...prev,
+        selectedHubWorld: areaId,
+      };
+    });
+  };
+
+  const handleSelectPlotSlot = (slotIndex: number) => {
+    const clean = Math.max(0, Math.min(5, Math.floor(slotIndex)));
+    setProgress((prev) => ({
+      ...prev,
+      assignedPlotSlot: clean,
+    }));
+  };
+
+  const handleChangeVisitPolicy = (policy: 'friends' | 'public' | 'private') => {
+    setProgress((prev) => ({
+      ...prev,
+      plotVisitPolicy: policy,
+    }));
   };
 
   const handleResetSave = () => {
@@ -595,7 +711,21 @@ export default function App() {
       {/* Isolated WebGL Canvas Container */}
       <div ref={canvasMountRef} className="fixed inset-0 h-full w-full" />
 
-      {/* In-Game Roblox RPG HUD */}
+      {/* Repaired Save Notice */}
+      {saveWarning && !showWelcome && (
+        <div className="fixed left-1/2 top-4 z-50 flex -translate-x-1/2 items-center gap-3 rounded-xl border-2 border-amber-400 bg-slate-900/95 px-4 py-2 text-xs text-amber-200 shadow-lg">
+          <span>{saveWarning}</span>
+          <button
+            type="button"
+            onClick={() => setSaveWarning(null)}
+            className="font-bold text-white hover:underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* In-Game Arcane Simulator HUD */}
       {!showWelcome && (
         <GameHUD
           hud={hud}
@@ -606,6 +736,7 @@ export default function App() {
           onOpenLoadout={(tab) => setActiveModal(tab)}
           onOpenGear={() => setActiveModal('gear')}
           onOpenUpgrades={() => setActiveModal('upgrades')}
+          onOpenQuests={() => setActiveModal('quests')}
           onOpenShop={() => setActiveModal('shop')}
           onOpenTokens={() => setActiveModal('tokens')}
           onOpenSettings={() => setActiveModal('settings')}
@@ -616,105 +747,101 @@ export default function App() {
               engineRef.current?.switchScene('wizard_tower');
             }
           }}
+          onTeleportHubZone={(target) => engineRef.current?.teleportToHubZone(target)}
+          onStartMiddleCombat={() => engineRef.current?.startMiddleCombat()}
           onReviveToTower={() => engineRef.current?.reviveToTower()}
           onLockPointer={() => engineRef.current?.requestPointerLock()}
         />
       )}
 
-      {/* Roblox RPG Title / Entry Card */}
+      {/* Arcane Fantasy Simulator Entry Screen */}
       {showWelcome && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4">
-          <div className="rbx-panel w-full max-w-lg overflow-hidden rounded-2xl text-center">
-            <div className="border-b-[3px] border-[#090d1a] bg-gradient-to-b from-sky-400 to-blue-600 px-6 py-4">
-              <div className="text-xs font-bold tracking-wide text-amber-200">
-                Apexeal Studios · 3D Fantasy Spell Simulator
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060814]/70 p-4">
+          <div className="arcane-panel w-full max-w-lg overflow-hidden rounded-3xl text-center">
+            <div className="border-b-[2.5px] border-[#090b1c] bg-gradient-to-r from-[#2e2768] via-[#7654D9] to-[#2b4d8f] px-6 py-5">
+              <div className="text-xs font-bold tracking-wider text-[#F2C653] uppercase">
+                Apexeal Studios · Arcane Fantasy Simulator
               </div>
-              <h1 className="rbx-text-outline mt-1 font-display text-4xl font-bold tracking-tight text-white">
+              <h1 className="font-display arcane-outline mt-1 text-4xl font-bold tracking-tight text-white">
                 SPELLBOUND RNG
               </h1>
             </div>
 
             <div className="p-6">
               <p className="text-sm leading-relaxed text-slate-200">
-                Roll 90 spells across 10 rarities, equip wizard staffs, hats, robes &amp; relics,
-                unlock Gem Shrine blessings, and conquer all 4 world arenas!
+                Roll 90 spells across 10 rarities, gear up in your personal sanctum plot, and fight
+                waves in the Middle Arena—raising it 1 layer per wave to unlock Forest Village,
+                Floating Island Ruins, Space, and Heaven every +50 layers!
               </p>
 
-              <div className="rbx-card mt-5 grid grid-cols-2 gap-2 rounded-xl p-4 text-left text-xs text-slate-200">
+              <div className="arcane-card mt-5 grid grid-cols-2 gap-2.5 rounded-2xl p-4 text-left text-xs text-slate-200">
                 <div>
-                  <span className="font-bold text-amber-300">WASD</span> · Move
+                  <span className="font-bold text-[#F2C653]">WASD</span> · Move
                 </div>
                 <div>
-                  <span className="font-bold text-amber-300">Mouse</span> · Aim Camera
+                  <span className="font-bold text-[#F2C653]">Mouse</span> · Aim Camera
                 </div>
                 <div>
-                  <span className="font-bold text-amber-300">Click / F</span> · Cast Spell
+                  <span className="font-bold text-[#F2C653]">Click / F</span> · Cast Spell
                 </div>
                 <div>
-                  <span className="font-bold text-amber-300">Space / Shift</span> · Jump / Dash
+                  <span className="font-bold text-[#F2C653]">Space / Shift</span> · Jump / Dash
                 </div>
                 <div>
-                  <span className="font-bold text-amber-300">1–6</span> · Hotbar Slots
+                  <span className="font-bold text-[#F2C653]">1–6</span> · Hotbar Slots
                 </div>
                 <div>
-                  <span className="font-bold text-amber-300">R / B / G / U / I / M / K / T</span> · Menus
+                  <span className="font-bold text-[#F2C653]">R I B G U Q M</span> · Menus
                 </div>
               </div>
 
-              <button
-                type="button"
+              <ArcaneButton
+                variant="green"
+                size="lg"
+                className="mt-6 w-full"
                 onClick={() => {
-                  if (accountMode !== 'standard') {
-                    handleSwitchAccountMode('standard');
-                  }
                   setShowWelcome(false);
                   engineRef.current?.requestPointerLock();
                 }}
-                className="rbx-btn rbx-btn-green mt-6 w-full rounded-2xl px-6 py-3.5 font-display text-xl font-bold cursor-pointer"
               >
-                <span className="rbx-text-outline">
-                  {accountMode === 'standard' && hasExistingSave
-                    ? 'Continue Adventure!'
-                    : 'Play Standard Save!'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleSwitchAccountMode('dev');
-                  setShowWelcome(false);
-                  engineRef.current?.requestPointerLock();
-                }}
-                className="rbx-btn rbx-btn-purple mt-2.5 w-full rounded-2xl px-6 py-2.5 font-display text-sm font-bold cursor-pointer"
-              >
-                <span className="rbx-text-outline">
-                  Play Dev Account (All 90 Spells, Gear &amp; Worlds Unlocked)
-                </span>
-              </button>
+                {hasExistingSave ? 'Continue Adventure!' : 'Enter The Wizard Tower!'}
+              </ArcaneButton>
             </div>
           </div>
         </div>
       )}
 
-      {/* Roblox RPG Modals */}
+      {/* Arcane Fantasy Modals */}
       {activeModal === 'roll' && (
         <RollStationModal
           progress={progress}
-          onClose={() => setActiveModal('none')}
-          onSpellsRolled={handleSpellsRolled}
+          onClose={() => {
+            if (!isRollInProgress) setActiveModal('none');
+          }}
+          onRollCompleted={handleRollCompleted}
+          onPurchaseOffer={handlePurchasePedestalOffer}
+          onPurchaseOffers={handlePurchasePedestalOffers}
           onUpgradeStat={handleUpgradeRollStat}
+          onRollingChange={setIsRollInProgress}
         />
       )}
 
-      {(activeModal === 'loadout' || activeModal === 'index') && (
+      {activeModal === 'loadout' && (
         <LoadoutModal
-          key={activeModal}
           progress={progress}
-          initialTab={activeModal === 'index' ? 'index' : 'loadout'}
           onClose={() => setActiveModal('none')}
           onEquipSpell={handleEquipSpell}
           onOpenUpgrades={() => setActiveModal('upgrades')}
+          onOpenIndex={() => setActiveModal('index')}
+        />
+      )}
+
+      {activeModal === 'index' && (
+        <SpellIndexModal
+          progress={progress}
+          onClose={() => setActiveModal('none')}
+          onEquipSpell={(slot, spellId) => handleEquipSpell(slot, spellId)}
+          onOpenInventory={() => setActiveModal('loadout')}
         />
       )}
 
@@ -733,7 +860,14 @@ export default function App() {
           onUnlockSlot={handleUnlockSlot}
           onUpgradeCharacter={handleUpgradeCharacter}
           onUpgradeGem={handleUpgradeGem}
-          onSpendApexToken={handleSpendApexTokenShrine}
+        />
+      )}
+
+      {activeModal === 'quests' && (
+        <QuestsModal
+          progress={progress}
+          onClaimQuest={handleClaimQuest}
+          onClose={() => setActiveModal('none')}
         />
       )}
 
@@ -751,7 +885,7 @@ export default function App() {
       {activeModal === 'tokens' && (
         <GiftTokensModal
           progress={progress}
-          accountMode={accountMode}
+          accountMode={isDevAuthorized ? accountMode : 'standard'}
           onGiftToStandardSave={handleGiftToStandardSave}
           onMintGiftCodeSuccess={handleMintGiftCodeSuccess}
           onClaimGiftTokens={handleClaimGiftTokens}
@@ -766,6 +900,10 @@ export default function App() {
           progress={progress}
           currentScene={hud.sceneId}
           onTravel={(areaId) => engineRef.current?.switchScene(areaId)}
+          onSelectHubWorld={handleSelectHubWorld}
+          onSelectPlotSlot={handleSelectPlotSlot}
+          onTeleportHubZone={(target) => engineRef.current?.teleportToHubZone(target)}
+          onChangeVisitPolicy={handleChangeVisitPolicy}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -774,6 +912,8 @@ export default function App() {
         <SettingsModal
           settings={settings}
           accountMode={accountMode}
+          isDevAuthorized={isDevAuthorized}
+          devToolsEnabled={devToolsEnabled}
           totalRolls={progress.totalRolls}
           totalKills={progress.totalKills}
           highestWave={Math.max(
@@ -783,6 +923,8 @@ export default function App() {
             progress.highestWaveArea4,
           )}
           onChange={setSettings}
+          onAuthorizeDev={handleAuthorizeDev}
+          onLogoutDev={handleLogoutDev}
           onSwitchAccountMode={handleSwitchAccountMode}
           onRefillDevKit={handleRefillDevKit}
           onResetSave={handleResetSave}

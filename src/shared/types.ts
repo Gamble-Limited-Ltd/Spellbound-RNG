@@ -99,6 +99,7 @@ export interface OwnedSpellRecord {
   instanceId: string;
   spellId: string;
   obtainedAt: number;
+  count?: number;
 }
 
 export type EquipmentSlot = 'staff' | 'hat' | 'robe' | 'relic';
@@ -178,9 +179,12 @@ export interface AreaDefinition {
   name: string;
   subtitle: string;
   order: number;
+  requiredLevel: number;
+  requiredLayer: number;
   themeColor: string;
   skyColor: string;
   fogColor: string;
+  rewardMultiplier: number;
   difficultyLabel: string;
   unlockRequirementText: string;
   playableInCurrentPhase: boolean;
@@ -198,18 +202,32 @@ export interface InteractionPrompt {
   id: string;
   label: string;
   actionHint: string;
+  ownerSlotIndex?: number;
+  isOwnerLocked?: boolean;
   type:
     | 'roll_altar'
     | 'loadout_tome'
+    | 'equipment_station'
+    | 'gem_station'
     | 'portal_area1'
     | 'portal_area2'
     | 'portal_area3'
     | 'portal_area4'
     | 'portal_tower'
+    | 'arena_challenge'
     | 'training_dummy';
 }
 
+export interface PendingRollOffer {
+  offerId: string;
+  spellId: string;
+  priceGold: number;
+  purchased: boolean;
+  isNewDiscovery: boolean;
+}
+
 export interface PlayerProgressState {
+  schemaVersion?: number;
   gold: number;
   gems: number;
   apexTokens: number;
@@ -231,6 +249,12 @@ export interface PlayerProgressState {
   ownedEquipmentIds: string[];
   equippedGear: Record<EquipmentSlot, string>;
   ownedPassIds: string[];
+  claimedQuestIds?: string[];
+  pendingRollOffers?: PendingRollOffer[];
+  selectedHubWorld?: ArenaAreaId;
+  assignedPlotSlot?: number;
+  plotVisitPolicy?: 'friends' | 'public' | 'private';
+  towerLayer?: number;
   highestWaveArea1: number;
   highestWaveArea2: number;
   highestWaveArea3: number;
@@ -266,4 +290,11 @@ export interface HudSnapshot {
   effectiveLuck: number;
   effectiveCritPct: number;
   effectiveCdrPct: number;
+  hubLocationLabel: string;
+  currentPlotSlotIndex: number | null;
+  currentPlotIsOwner: boolean;
+  towerLayer: number;
+  nextAreaLayer: number | null;
+  isInMiddleArena: boolean;
+  activeCombatArea: ArenaAreaId;
 }

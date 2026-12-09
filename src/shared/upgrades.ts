@@ -1,4 +1,6 @@
 import { computeEquipmentBonuses } from './equipment';
+import { RARITY_CONFIGS } from './rarities';
+import { getSpellById } from './spells';
 import type { PlayerProgressState } from './types';
 
 export function getSlotUnlockCost(unlockedSlots: number): number {
@@ -107,5 +109,73 @@ export function computeEffectiveStats(progress: PlayerProgressState): ComputedPl
     goldMultiplier,
     gemChanceMultiplier,
     effectiveLuckLevel,
+  };
+}
+
+export interface WizardLevelInfo {
+  level: number;
+  towerStage: 1 | 2 | 3 | 4;
+  nextWorldLevel: number | null;
+  progressToNextWorldPct: number;
+}
+
+/**
+ * Derives overall Wizard Level deterministically from real character upgrades,
+ * discovered spells, equipment collection, and cleared arena waves.
+ * Drives Level 50 (Floating Island Ruins), Level 150 (Space), and Level 300 (Heaven) unlocks.
+ */
+export function computeWizardLevel(progress: PlayerProgressState): WizardLevelInfo {
+  let spellPoints = 0;
+  for (const id of progress.discoveredSpellIds) {
+    if (id === 'arcane_spark') continue;
+    const sp = getSpellById(id);
+    const order = sp ? RARITY_CONFIGS[sp.rarity].order : 1;
+    spellPoints += 2 + (order >= 6 ? 2 : order >= 4 ? 1 : 0) + (order === 10 ? 3 : 0);
+  }
+
+  const upgradePoints =
+    (progress.maxHpLevel - 1) * 3 +
+    (progress.spellPowerLevel - 1) * 3 +
+    (progress.moveSpeedLevel - 1) * 3 +
+    (progress.hasteLevel - 1) * 3 +
+    (progress.luckLevel - 1) * 2 +
+    (progress.rollSpeedLevel - 1) * 2 +
+    (progress.rollMultiplierLevel - 1) * 4 +
+    (progress.unlockedSlots - 1) * 5 +
+    (progress.gemLuckLevel +
+      progress.gemGoldLevel +
+      progress.gemCritLevel +
+      progress.gemSeekerLevel -
+      4) *
+      4;
+
+  const gearPoints = Math.max(0, progress.ownedEquipmentIds.length - 4) * 4;
+  const layer = progress.towerLayer ?? 0;
+  const wavePoints =
+    Math.max(
+      layer,
+      progress.highestWaveArea1 +
+        progress.highestWaveArea2 +
+        progress.highestWaveArea3 +
+        progress.highestWaveArea4,
+    ) * 2;
+
+  const level = Math.max(1, 1 + upgradePoints + spellPoints + gearPoints + wavePoints);
+  const towerStage: 1 | 2 | 3 | 4 = layer >= 150 ? 4 : layer >= 100 ? 3 : layer >= 50 ? 2 : 1;
+  const nextWorldLevel = layer < 50 ? 50 : layer < 100 ? 100 : layer < 150 ? 150 : null;
+  const prevTarget = layer < 50 ? 0 : layer < 100 ? 50 : 100;
+  const progressToNextWorldPct =
+    nextWorldLevel === null
+      ? 100
+      : Math.min(
+          100,
+          Math.max(0, Math.round(((layer - prevTarget) / (nextWorldLevel - prevTarget)) * 100)),
+        );
+
+  return {
+    level,
+    towerStage,
+    nextWorldLevel,
+    progressToNextWorldPct,
   };
 }

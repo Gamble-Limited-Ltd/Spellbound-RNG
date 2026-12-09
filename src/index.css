@@ -5,6 +5,16 @@
     --font-display: 'Fredoka', system-ui, sans-serif;
     --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+
+    /* Arcane Fantasy Simulator Palette */
+    --arcane-navy: #171A35;
+    --arcane-navy-deep: #0E1024;
+    --arcane-navy-border: #2D3566;
+    --arcane-purple: #7654D9;
+    --crystal-blue: #35B9E8;
+    --enchanted-green: #45D69A;
+    --legendary-gold: #F2C653;
+    --mystic-pink: #F17DBB;
   }
 
   html,
@@ -29,116 +39,268 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp dark outline for Roblox-style HUD titles & numbers */
-.rbx-text-outline {
+/* Crisp dark outline for fantasy simulator HUD titles & numbers */
+.rbx-text-outline,
+.arcane-outline {
   text-shadow:
-    0 2px 0 #090d1a,
-    -1px -1px 0 #090d1a,
-    1px -1px 0 #090d1a,
-    -1px 1px 0 #090d1a,
-    1px 1px 0 #090d1a;
+    0 2px 0 #090b1c,
+    -1px -1px 0 #090b1c,
+    1px -1px 0 #090b1c,
+    -1px 1px 0 #090b1c,
+    1px 1px 0 #090b1c;
 }
 
-/* Chunky Roblox RPG 3D-beveled window surface */
-.rbx-panel {
-  background-color: #1c2541;
-  border: 3px solid #090d1a;
+/* Translucent Arcane Navy window container (zero backdrop-filter to keep WebGL silky) */
+.rbx-panel,
+.arcane-panel {
+  background: linear-gradient(180deg, rgba(28, 33, 68, 0.94) 0%, rgba(19, 22, 46, 0.96) 100%);
+  border: 2.5px solid #2d3566;
   box-shadow:
-    0 7px 0 #090d1a,
-    inset 0 2px 0 rgba(255, 255, 255, 0.16);
+    0 0 0 2px #090b1c,
+    0 10px 26px rgba(5, 7, 18, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
-/* Inset card slot inside Roblox windows */
-.rbx-card {
-  background-color: #131a30;
-  border: 2.5px solid #090d1a;
+/* Inset card surface inside arcane panels */
+.rbx-card,
+.arcane-card {
+  background-color: rgba(14, 16, 36, 0.86);
+  border: 2px solid #252b54;
   box-shadow:
-    0 3px 0 #090d1a,
+    0 0 0 1.5px #090b1c,
+    0 4px 0 rgba(9, 11, 28, 0.85),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Glossy Roblox RPG 3D push buttons */
-.rbx-btn {
-  border: 3px solid #090d1a;
+/* Chunky, rounded, approachable fantasy simulator push buttons */
+.rbx-btn,
+.arcane-btn {
+  border: 2.5px solid #090b1c;
   box-shadow:
-    0 4px 0 #090d1a,
-    inset 0 3px 0 rgba(255, 255, 255, 0.34);
-  transition: transform 80ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 80ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease;
+    0 4px 0 #090b1c,
+    inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  transition:
+    transform 100ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 100ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 140ms ease;
 }
 
-.rbx-btn:hover:not(:disabled) {
-  filter: brightness(1.07);
+.rbx-btn:hover:not(:disabled),
+.arcane-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow:
+    0 5px 0 #090b1c,
+    inset 0 2px 0 rgba(255, 255, 255, 0.42);
 }
 
-.rbx-btn:active:not(:disabled) {
+.rbx-btn:active:not(:disabled),
+.arcane-btn:active:not(:disabled) {
   transform: translateY(3px);
   box-shadow:
-    0 1px 0 #090d1a,
+    0 1px 0 #090b1c,
     inset 0 2px 0 rgba(255, 255, 255, 0.25);
 }
 
-.rbx-btn:disabled {
+.rbx-btn:disabled,
+.arcane-btn:disabled {
   opacity: 0.48;
   cursor: not-allowed;
 }
 
-.rbx-btn-green {
-  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+.rbx-btn-green,
+.arcane-btn-green {
+  background: linear-gradient(180deg, #5be3ac 0%, #27b279 100%);
   color: #ffffff;
 }
 
-.rbx-btn-blue {
-  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+.rbx-btn-blue,
+.arcane-btn-blue {
+  background: linear-gradient(180deg, #52c8f2 0%, #1d8ec2 100%);
   color: #ffffff;
 }
 
-.rbx-btn-gold {
-  background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
-  color: #1e1b09;
+.rbx-btn-gold,
+.arcane-btn-gold {
+  background: linear-gradient(180deg, #fae082 0%, #df9f24 100%);
+  color: #1f1604;
 }
 
-.rbx-btn-purple {
-  background: linear-gradient(180deg, #c084fc 0%, #7e22ce 100%);
+.rbx-btn-purple,
+.arcane-btn-purple {
+  background: linear-gradient(180deg, #9878f0 0%, #5e38c2 100%);
   color: #ffffff;
 }
 
-.rbx-btn-red {
-  background: linear-gradient(180deg, #f87171 0%, #dc2626 100%);
+.arcane-btn-pink {
+  background: linear-gradient(180deg, #f69bce 0%, #cf4c95 100%);
   color: #ffffff;
 }
 
-.rbx-btn-slate {
-  background: linear-gradient(180deg, #475569 0%, #334155 100%);
+.rbx-btn-red,
+.arcane-btn-red {
+  background: linear-gradient(180deg, #fb7d87 0%, #ce3446 100%);
   color: #ffffff;
 }
 
-/* Glossy sheen overlay for bars */
-.rbx-bar-gloss {
+.rbx-btn-slate,
+.arcane-btn-slate {
+  background: linear-gradient(180deg, #3a4375 0%, #242a4f 100%);
+  color: #e2e8f0;
+}
+
+/* Glossy sheen overlay for health / progress bars */
+.rbx-bar-gloss,
+.arcane-bar-gloss {
   background-image: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.38) 0%,
-    rgba(255, 255, 255, 0.08) 50%,
-    rgba(0, 0, 0, 0.14) 51%,
+    rgba(255, 255, 255, 0.4) 0%,
+    rgba(255, 255, 255, 0.1) 48%,
+    rgba(0, 0, 0, 0.18) 52%,
     rgba(0, 0, 0, 0) 100%
   );
 }
 
-/* Custom chunky dark scrollbar for Roblox inventory panels */
+/* ===================== 10 DISTINCT RARITY TREATMENTS ===================== */
+.rarity-card-common {
+  border-color: rgba(148, 163, 184, 0.45);
+  box-shadow: 0 4px 0 #090b1c, inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.rarity-card-uncommon {
+  border-color: rgba(69, 214, 154, 0.72);
+  box-shadow: 0 4px 0 #090b1c, 0 0 14px rgba(69, 214, 154, 0.16), inset 0 1px 0 rgba(69, 214, 154, 0.25);
+}
+
+.rarity-card-rare {
+  border-color: rgba(53, 185, 232, 0.85);
+  box-shadow: 0 4px 0 #090b1c, 0 0 18px rgba(53, 185, 232, 0.22), inset 0 2px 0 rgba(125, 211, 252, 0.28);
+}
+
+.rarity-card-legendary {
+  border-color: rgba(242, 198, 83, 0.92);
+  box-shadow: 0 4px 0 #090b1c, 0 0 22px rgba(242, 198, 83, 0.28), inset 0 2px 0 rgba(254, 240, 138, 0.35);
+}
+
+.rarity-card-mythic {
+  border-color: rgba(241, 125, 187, 0.92);
+  box-shadow: 0 4px 0 #090b1c, 0 0 24px rgba(118, 84, 217, 0.36), inset 0 2px 0 rgba(241, 125, 187, 0.34);
+}
+
+.rarity-card-secret {
+  border-color: rgba(251, 113, 133, 0.95);
+  box-shadow: 0 4px 0 #090b1c, 0 0 26px rgba(251, 113, 133, 0.36), inset 0 2px 0 rgba(254, 205, 211, 0.32);
+}
+
+.rarity-card-godly {
+  border-color: #fde047;
+  box-shadow: 0 4px 0 #090b1c, 0 0 28px rgba(253, 224, 71, 0.42), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+}
+
+.rarity-card-transcendent {
+  border-color: #2dd4bf;
+  box-shadow: 0 4px 0 #090b1c, 0 0 30px rgba(45, 212, 191, 0.44), inset 0 2px 0 rgba(153, 246, 228, 0.42);
+}
+
+.rarity-card-primordial {
+  border-color: #fb923c;
+  box-shadow: 0 4px 0 #090b1c, 0 0 34px rgba(251, 146, 60, 0.48), inset 0 2px 0 rgba(254, 215, 170, 0.45);
+}
+
+@keyframes apexShimmer {
+  0%, 100% {
+    box-shadow:
+      0 4px 0 #090b1c,
+      0 0 28px rgba(242, 198, 83, 0.55),
+      0 0 46px rgba(118, 84, 217, 0.42),
+      inset 0 2px 0 rgba(255, 255, 255, 0.52);
+  }
+  50% {
+    box-shadow:
+      0 4px 0 #090b1c,
+      0 0 38px rgba(254, 240, 138, 0.75),
+      0 0 60px rgba(241, 125, 187, 0.5),
+      inset 0 2px 0 rgba(255, 255, 255, 0.65);
+  }
+}
+
+@keyframes arcaneSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes arcaneSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes arcaneOrbPulse {
+  0%, 100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.06);
+    filter: brightness(1.18);
+  }
+}
+
+.animate-arcane-spin {
+  animation: arcaneSpinSlow 14s linear infinite;
+}
+
+.animate-arcane-spin-fast {
+  animation: arcaneSpinSlow 2.4s linear infinite;
+}
+
+.animate-arcane-spin-reverse {
+  animation: arcaneSpinReverse 18s linear infinite;
+}
+
+.animate-arcane-orb {
+  animation: arcaneOrbPulse 2.6s ease-in-out infinite;
+}
+
+.rarity-card-apex {
+  border-color: #fef08a;
+  background-image: linear-gradient(145deg, rgba(118, 84, 217, 0.36), rgba(23, 26, 53, 0.94) 55%, rgba(242, 198, 83, 0.22));
+  animation: apexShimmer 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rarity-card-apex,
+  .animate-arcane-spin,
+  .animate-arcane-spin-fast,
+  .animate-arcane-spin-reverse,
+  .animate-arcane-orb {
+    animation: none;
+  }
+}
+
+/* Custom chunky scrollbar for arcane panels */
 .game-scroll::-webkit-scrollbar {
   width: 8px;
 }
 
 .game-scroll::-webkit-scrollbar-track {
-  background: #0f1526;
+  background: #0e1024;
   border-radius: 4px;
 }
 
 .game-scroll::-webkit-scrollbar-thumb {
-  background: #3b4a7a;
-  border: 2px solid #0f1526;
+  background: #3d4885;
+  border: 2px solid #0e1024;
   border-radius: 6px;
 }
 
 .game-scroll::-webkit-scrollbar-thumb:hover {
-  background: #556ab0;
+  background: #5b6ac4;
 }

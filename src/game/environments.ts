@@ -1,11 +1,33 @@
 import * as THREE from 'three';
 import { WORLD_AREAS } from '../shared/areas';
+import {
+  ARENA_DISK_RADIUS,
+  ARENA_LAYER_STEP_Y,
+  ARENA_LAYERS_PER_WORLD,
+  BRIDGE_INNER_RADIUS,
+  BRIDGE_OUTER_RADIUS,
+  BRIDGE_VISUAL_HALF_WIDTH,
+  HUB_PLOT_LAYOUTS,
+  HUB_RADIUS,
+  PLOT_HALF_EXTENT,
+  PLOT_STATION_LAYOUT,
+  PLOT_WORLD_PORTAL_COORDS,
+  plotLocalToWorld,
+  type PlotSlotLayout,
+} from '../shared/hubLayout';
 import type { ArenaAreaId, InteractionPrompt } from '../shared/types';
 import {
+  createEquipmentStationModel,
+  createGemStationModel,
+  createHubSocialBenchAndRack,
   createLoadoutTomeModel,
+  createPersonalStatueModel,
   createPortalGateModel,
+  createRisingMiddleArenaModel,
   createRollAltarModel,
+  createStylizedPlotTreeModel,
   createTrainingDummyModel,
+  type PortalWorldStyle,
 } from './models';
 import type { ProceduralTextureSet } from './textures';
 
@@ -16,214 +38,741 @@ export interface InteractiveZone {
   actionHint: string;
   position: THREE.Vector3;
   radius: number;
+  ownerSlotIndex?: number;
 }
 
 export interface PortalGateRef {
   areaId: ArenaAreaId;
   group: THREE.Group;
   core: THREE.Mesh;
+  floorCore: THREE.Mesh;
+  trimMat: THREE.MeshStandardMaterial;
   themeColor: number;
+}
+
+export interface PlotSceneObjects {
+  slotIndex: number;
+  layout: PlotSlotLayout;
+  group: THREE.Group;
+  dummyBody: THREE.Group;
+  dummyPosition: THREE.Vector3;
+  dummyWobble: number;
+  altarCrystal: THREE.Mesh;
+  altarRing: THREE.Mesh;
+  altarRings: THREE.Mesh[];
+  altarPedestals: THREE.Mesh[];
+  tomeGroup: THREE.Group;
+  forgeGlow: THREE.Mesh;
+  gemCrystal: THREE.Mesh;
+  statueBodyMat: THREE.MeshStandardMaterial;
+  statueCrystalMat: THREE.MeshStandardMaterial;
+  statueHalo: THREE.Mesh;
+  statueSignMesh: THREE.Mesh;
+  entranceSignMesh: THREE.Mesh;
+  ownerBeaconGroup: THREE.Group;
+  bridgeStripMat: THREE.MeshBasicMaterial;
 }
 
 export interface TowerSceneObjects {
   group: THREE.Group;
   zones: InteractiveZone[];
-  dummyBody: THREE.Group;
-  dummyPosition: THREE.Vector3;
-  altarCrystal: THREE.Mesh;
-  altarRing: THREE.Mesh;
-  tomeGroup: THREE.Group;
+  plots: PlotSceneObjects[];
   portalGates: PortalGateRef[];
   brazierFlames: THREE.Mesh[];
-  spireRings: THREE.Mesh[];
+  middleArena: {
+    deckGroup: THREE.Group;
+    layerColumnInst: THREE.InstancedMesh;
+    milestoneCollarInst: THREE.InstancedMesh;
+    barrierMesh: THREE.Mesh;
+    liftRings: THREE.Mesh[];
+    obeliskCrystals: THREE.Mesh[];
+    ascensionCrownGroup: THREE.Group;
+    spawnPoints: THREE.Vector3[];
+    pedestalSignMesh: THREE.Mesh;
+  };
+  hubThemeMaterials: {
+    stoneDeckMat: THREE.MeshStandardMaterial;
+    plotTurfMat: THREE.MeshStandardMaterial;
+    parapetStoneMat: THREE.MeshStandardMaterial;
+    lanternMat: THREE.MeshStandardMaterial;
+    brazierMat: THREE.MeshStandardMaterial;
+    spireCrystalMat: THREE.MeshStandardMaterial;
+    islandTopMat: THREE.MeshStandardMaterial;
+    islandCrystalMat: THREE.MeshStandardMaterial;
+  };
   floatingIslands: THREE.Group[];
+  socialObstacles: { x: number; z: number; radius: number }[];
 }
 
-export interface ArenaSceneObjects {
-  areaId: ArenaAreaId;
-  group: THREE.Group;
-  zones: InteractiveZone[];
-  portalCore: THREE.Mesh;
-  spawnPoints: THREE.Vector3[];
-  animatedProps: THREE.Object3D[];
+function buildConnectingBridge(
+  slot: PlotSlotLayout,
+  stoneDeckMat: THREE.MeshStandardMaterial,
+  parapetMat: THREE.MeshStandardMaterial,
+  goldTrimMat: THREE.MeshStandardMaterial,
+  rockMat: THREE.MeshStandardMaterial,
+): { group: THREE.Group; bridgeStripMat: THREE.MeshBasicMaterial } {
+  const bridgeGroup = new THREE.Group();
+  bridgeGroup.rotation.y = Math.atan2(slot.dirX, slot.dirZ);
+
+  const length = BRIDGE_OUTER_RADIUS - BRIDGE_INNER_RADIUS + 1.4;
+  const midZ = (BRIDGE_INNER_RADIUS + BRIDGE_OUTER_RADIUS) * 0.5;
+  const fullWidth = BRIDGE_VISUAL_HALF_WIDTH * 2;
+
+  // Walkable stone slab deck (flush at y = 0)
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(fullWidth, 0.72, length), stoneDeckMat);
+  deck.position.set(0, -0.36, midZ);
+  deck.receiveShadow = true;
+  bridgeGroup.add(deck);
+
+  // Subtle stepped under-arch rib
+  const underRib = new THREE.Mesh(new THREE.BoxGeometry(fullWidth - 0.5, 0.7, length - 1.2), parapetMat);
+  underRib.position.set(0, -1.0, midZ);
+  bridgeGroup.add(underRib);
+
+  // Glowing center rune runner strip along bridge
+  const bridgeStripMat = new THREE.MeshBasicMaterial({
+    color: slot.accentHex,
+    transparent: true,
+    opacity: 0.42,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const strip = new THREE.Mesh(new THREE.PlaneGeometry(1.15, length - 0.8), bridgeStripMat);
+  strip.rotation.x = -Math.PI / 2;
+  strip.position.set(0, 0.025, midZ);
+  bridgeGroup.add(strip);
+
+  // Stone parapet curbs on both edges
+  const curbGeo = new THREE.BoxGeometry(0.48, 0.82, length - 0.8);
+  const curbL = new THREE.Mesh(curbGeo, parapetMat);
+  curbL.position.set(-BRIDGE_VISUAL_HALF_WIDTH + 0.24, 0.41, midZ);
+  curbL.castShadow = true;
+  const curbR = curbL.clone();
+  curbR.position.x = BRIDGE_VISUAL_HALF_WIDTH - 0.24;
+  bridgeGroup.add(curbL, curbR);
+
+  // Twin support pillars descending beneath bridge midpoint (matching reference image)
+  const pierGeo = new THREE.CylinderGeometry(0.55, 0.75, 11, 8);
+  for (const sx of [-BRIDGE_VISUAL_HALF_WIDTH + 0.45, BRIDGE_VISUAL_HALF_WIDTH - 0.45]) {
+    const pier = new THREE.Mesh(pierGeo, rockMat);
+    pier.position.set(sx, -6.2, midZ);
+    bridgeGroup.add(pier);
+
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.35, 0.68), parapetMat);
+    post.position.set(sx, 0.68, midZ);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.16, 0.78), goldTrimMat);
+    cap.position.set(sx, 1.4, midZ);
+    bridgeGroup.add(post, cap);
+  }
+
+  return { group: bridgeGroup, bridgeStripMat };
+}
+
+function buildPersonalPlayerPlot(
+  slot: PlotSlotLayout,
+  textures: ProceduralTextureSet,
+  sharedMats: {
+    stoneDeckMat: THREE.MeshStandardMaterial;
+    plotTurfMat: THREE.MeshStandardMaterial;
+    parapetStoneMat: THREE.MeshStandardMaterial;
+    goldTrimMat: THREE.MeshStandardMaterial;
+    rockMat: THREE.MeshStandardMaterial;
+    woodMat: THREE.MeshStandardMaterial;
+  },
+  bridgeStripMat: THREE.MeshBasicMaterial,
+): { plotObj: PlotSceneObjects; zones: InteractiveZone[] } {
+  const plotGroup = new THREE.Group();
+  plotGroup.position.set(slot.centerX, 0, slot.centerZ);
+  plotGroup.rotation.y = slot.plotRotationY;
+
+  const size = PLOT_HALF_EXTENT * 2;
+
+  // 1. Floating Square Island Base & Cliff Belly
+  const stoneSlab = new THREE.Mesh(new THREE.BoxGeometry(size, 1.4, size), sharedMats.stoneDeckMat);
+  stoneSlab.position.y = -0.7;
+  stoneSlab.receiveShadow = true;
+  plotGroup.add(stoneSlab);
+
+  const rockBelly = new THREE.Mesh(new THREE.ConeGeometry(PLOT_HALF_EXTENT * 1.18, 12.5, 4), sharedMats.rockMat);
+  rockBelly.rotation.x = Math.PI;
+  rockBelly.rotation.y = Math.PI / 4;
+  rockBelly.position.y = -7.6;
+  plotGroup.add(rockBelly);
+
+  // 2. Four Grass / Biome Turf Quadrants + Stone Cross-Paths + Center Medallion
+  const quadSize = 9.4;
+  const quadGeo = new THREE.PlaneGeometry(quadSize, quadSize);
+  for (const [qx, qz] of [
+    [-6.6, -6.6],
+    [6.6, -6.6],
+    [-6.6, 6.6],
+    [6.6, 6.6],
+  ]) {
+    const turf = new THREE.Mesh(quadGeo, sharedMats.plotTurfMat);
+    turf.rotation.x = -Math.PI / 2;
+    turf.position.set(qx, 0.02, qz);
+    turf.receiveShadow = true;
+    plotGroup.add(turf);
+  }
+
+  // Center circular rune medallion
+  const slotAccentMat = new THREE.MeshStandardMaterial({
+    color: slot.accentHex,
+    emissive: slot.accentHex,
+    emissiveIntensity: 1.35,
+    roughness: 0.2,
+  });
+  const medallionRing = new THREE.Mesh(new THREE.RingGeometry(2.3, 2.75, 28), slotAccentMat);
+  medallionRing.rotation.x = -Math.PI / 2;
+  medallionRing.position.y = 0.035;
+  plotGroup.add(medallionRing);
+
+  const runeMedallion = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.8, 4.8),
+    new THREE.MeshBasicMaterial({
+      map: textures.runeCircle,
+      color: slot.accentHex,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  runeMedallion.rotation.x = -Math.PI / 2;
+  runeMedallion.position.y = 0.04;
+  plotGroup.add(runeMedallion);
+
+  // 3. Outer Parapet Walls with Wide Bridge Entrance Gap on +Z
+  const wallH = 1.05;
+  const wallT = 0.75;
+  const half = PLOT_HALF_EXTENT - wallT * 0.5;
+
+  // Back wall (-Z), Left (-X), Right (+X)
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(size, wallH, wallT), sharedMats.parapetStoneMat);
+  backWall.position.set(0, wallH * 0.5, -half);
+  backWall.castShadow = true;
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, size), sharedMats.parapetStoneMat);
+  leftWall.position.set(-half, wallH * 0.5, 0);
+  leftWall.castShadow = true;
+  const rightWall = leftWall.clone();
+  rightWall.position.x = half;
+
+  // Front entrance walls flanking the 6.2m gate opening (lx in [-3.1, +3.1])
+  const wingLen = (size - 6.2) * 0.5;
+  const frontWallL = new THREE.Mesh(new THREE.BoxGeometry(wingLen, wallH, wallT), sharedMats.parapetStoneMat);
+  frontWallL.position.set(-half + wingLen * 0.5, wallH * 0.5, half);
+  const frontWallR = frontWallL.clone();
+  frontWallR.position.x = half - wingLen * 0.5;
+  plotGroup.add(backWall, leftWall, rightWall, frontWallL, frontWallR);
+
+  // Corner crystal posts
+  for (const [cx, cz] of [
+    [-half, -half],
+    [half, -half],
+    [-half, half],
+    [half, half],
+  ]) {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.75, 1.15), sharedMats.parapetStoneMat);
+    col.position.set(cx, 0.88, cz);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.4, 0), slotAccentMat);
+    gem.position.set(cx, 2.2, cz);
+    plotGroup.add(col, gem);
+  }
+
+  // Entrance Archway facing the bridge (+Z)
+  const gatePillarL = new THREE.Mesh(new THREE.BoxGeometry(0.95, 3.8, 0.95), sharedMats.parapetStoneMat);
+  gatePillarL.position.set(-3.25, 1.9, half);
+  gatePillarL.castShadow = true;
+  const gatePillarR = gatePillarL.clone();
+  gatePillarR.position.x = 3.25;
+  const gateBeam = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.8, 1.05), sharedMats.parapetStoneMat);
+  gateBeam.position.set(0, 4.0, half);
+  gateBeam.castShadow = true;
+  const gateGemL = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), slotAccentMat);
+  gateGemL.position.set(-3.25, 4.45, half);
+  const gateGemR = gateGemL.clone();
+  gateGemR.position.x = 3.25;
+
+  // Entrance owner badge plane on front & back of gate lintel
+  const entranceSignMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.4, 1.22),
+    new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide }),
+  );
+  entranceSignMesh.position.set(0, 4.1, half + 0.56);
+  plotGroup.add(gatePillarL, gatePillarR, gateBeam, gateGemL, gateGemR, entranceSignMesh);
+
+  // Owner Beacon (highlighted vertical pillar + entrance glow shown only on YOUR assigned slot)
+  const ownerBeaconGroup = new THREE.Group();
+  const beaconBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.32, 0.72, 16, 12, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xf2c653,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  beaconBeam.position.set(0, 12.2, half);
+  const beaconCrown = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.65, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0xf2c653,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 2.0,
+      roughness: 0.15,
+    }),
+  );
+  beaconCrown.position.set(0, 5.2, half);
+  ownerBeaconGroup.add(beaconBeam, beaconCrown);
+  ownerBeaconGroup.visible = false;
+  plotGroup.add(ownerBeaconGroup);
+
+  // 4. Stylized Colorful Trees on outer corners
+  for (let i = 0; i < 2; i++) {
+    const tx = i === 0 ? -9.8 : 9.8;
+    const tz = -9.6;
+    const tree = createStylizedPlotTreeModel(slot.treeCanopyColors[i], sharedMats.woodMat);
+    tree.group.position.set(tx, 0, tz);
+    plotGroup.add(tree.group);
+  }
+
+  // 5. Functional Personal Stations (Consistent Coordinates across all 6 plots)
+  const zones: InteractiveZone[] = [];
+
+  // 5a. Spell-Rolling Station
+  const rollSpec = PLOT_STATION_LAYOUT.roll_altar;
+  const altar = createRollAltarModel();
+  altar.group.position.set(rollSpec.localX, 0, rollSpec.localZ);
+  altar.group.scale.setScalar(0.84);
+  plotGroup.add(altar.group);
+  const rollWorld = plotLocalToWorld(slot, rollSpec.localX, rollSpec.localZ);
+  zones.push({
+    id: `slot${slot.slotNumber}_roll_altar`,
+    type: 'roll_altar',
+    label: 'Spell-Rolling Station',
+    actionHint: 'Press E to Roll Spells',
+    position: new THREE.Vector3(rollWorld.x, 0, rollWorld.z),
+    radius: rollSpec.interactRadius,
+    ownerSlotIndex: slot.slotIndex,
+  });
+
+  // 5b. Equipment Station / Forge
+  const equipSpec = PLOT_STATION_LAYOUT.equipment_station;
+  const equipStation = createEquipmentStationModel(textures);
+  equipStation.group.position.set(equipSpec.localX, 0, equipSpec.localZ);
+  equipStation.group.rotation.y = equipSpec.rotationY;
+  equipStation.group.scale.setScalar(0.86);
+  plotGroup.add(equipStation.group);
+  const equipWorld = plotLocalToWorld(slot, equipSpec.localX, equipSpec.localZ);
+  zones.push({
+    id: `slot${slot.slotNumber}_equipment_station`,
+    type: 'equipment_station',
+    label: 'Equipment Station',
+    actionHint: 'Press E to Forge & Equip Gear',
+    position: new THREE.Vector3(equipWorld.x, 0, equipWorld.z),
+    radius: equipSpec.interactRadius,
+    ownerSlotIndex: slot.slotIndex,
+  });
+
+  // 5c. Gem Station
+  const gemSpec = PLOT_STATION_LAYOUT.gem_station;
+  const gemStation = createGemStationModel(textures);
+  gemStation.group.position.set(gemSpec.localX, 0, gemSpec.localZ);
+  gemStation.group.rotation.y = gemSpec.rotationY;
+  gemStation.group.scale.setScalar(0.88);
+  plotGroup.add(gemStation.group);
+  const gemWorld = plotLocalToWorld(slot, gemSpec.localX, gemSpec.localZ);
+  zones.push({
+    id: `slot${slot.slotNumber}_gem_station`,
+    type: 'gem_station',
+    label: 'Gem Station & Upgrades',
+    actionHint: 'Press E for Permanent Upgrades',
+    position: new THREE.Vector3(gemWorld.x, 0, gemWorld.z),
+    radius: gemSpec.interactRadius,
+    ownerSlotIndex: slot.slotIndex,
+  });
+
+  // 5d. Spellbook & Loadout Tome
+  const tomeSpec = PLOT_STATION_LAYOUT.loadout_tome;
+  const tome = createLoadoutTomeModel();
+  tome.group.position.set(tomeSpec.localX, 0, tomeSpec.localZ);
+  tome.group.scale.setScalar(0.85);
+  plotGroup.add(tome.group);
+  const tomeWorld = plotLocalToWorld(slot, tomeSpec.localX, tomeSpec.localZ);
+  zones.push({
+    id: `slot${slot.slotNumber}_loadout_tome`,
+    type: 'loadout_tome',
+    label: 'Spellbook & Loadout',
+    actionHint: 'Press E to Equip Spells',
+    position: new THREE.Vector3(tomeWorld.x, 0, tomeWorld.z),
+    radius: tomeSpec.interactRadius,
+    ownerSlotIndex: slot.slotIndex,
+  });
+
+  // 5e. Training Area + Interactive Dummy + Perimeter Posts
+  const dummySpec = PLOT_STATION_LAYOUT.training_dummy;
+  const dummy = createTrainingDummyModel(textures);
+  dummy.group.position.set(dummySpec.localX, 0, dummySpec.localZ);
+  dummy.group.rotation.y = dummySpec.rotationY;
+  plotGroup.add(dummy.group);
+
+  for (const [fx, fz] of [
+    [dummySpec.localX - 2.6, dummySpec.localZ - 2.4],
+    [dummySpec.localX + 2.6, dummySpec.localZ - 2.4],
+    [dummySpec.localX + 2.6, dummySpec.localZ + 2.4],
+    [dummySpec.localX - 2.6, dummySpec.localZ + 2.4],
+  ]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.0, 0.22), sharedMats.woodMat);
+    post.position.set(fx, 0.5, fz);
+    plotGroup.add(post);
+  }
+
+  const dummyWorld = plotLocalToWorld(slot, dummySpec.localX, dummySpec.localZ);
+  const dummyWorldVec = new THREE.Vector3(dummyWorld.x, 0, dummyWorld.z);
+  zones.push({
+    id: `slot${slot.slotNumber}_training_dummy`,
+    type: 'training_dummy',
+    label: 'Training Area',
+    actionHint: 'Cast spells (Left-Click) to test damage!',
+    position: dummyWorldVec.clone(),
+    radius: dummySpec.interactRadius,
+    ownerSlotIndex: slot.slotIndex,
+  });
+
+  // 5f. Personal Progression Wizard Statue
+  const statueSpec = PLOT_STATION_LAYOUT.personal_statue;
+  const statue = createPersonalStatueModel(slot.accentHex);
+  statue.group.position.set(statueSpec.localX, 0, statueSpec.localZ);
+  plotGroup.add(statue.group);
+
+  return {
+    zones,
+    plotObj: {
+      slotIndex: slot.slotIndex,
+      layout: slot,
+      group: plotGroup,
+      dummyBody: dummy.dummyBody,
+      dummyPosition: dummyWorldVec,
+      dummyWobble: 0,
+      altarCrystal: altar.crystal,
+      altarRing: altar.ring,
+      altarRings: altar.rings,
+      altarPedestals: altar.pedestals,
+      tomeGroup: tome.tome,
+      forgeGlow: equipStation.forgeGlow,
+      gemCrystal: gemStation.centerCrystal,
+      statueBodyMat: statue.bodyMat,
+      statueCrystalMat: statue.crystalMat,
+      statueHalo: statue.haloMesh,
+      statueSignMesh: statue.signMesh,
+      entranceSignMesh,
+      ownerBeaconGroup,
+      bridgeStripMat,
+    },
+  };
 }
 
 export function buildWizardTowerEnvironment(textures: ProceduralTextureSet): TowerSceneObjects {
   const group = new THREE.Group();
   const zones: InteractiveZone[] = [];
+  const plots: PlotSceneObjects[] = [];
   const portalGates: PortalGateRef[] = [];
   const brazierFlames: THREE.Mesh[] = [];
-  const spireRings: THREE.Mesh[] = [];
   const floatingIslands: THREE.Group[] = [];
+  const socialObstacles: { x: number; z: number; radius: number }[] = [];
 
-  // Stepped Courtyard Circular Stone Floor + Golden Outer Curb
-  const floorGeo = new THREE.CylinderGeometry(28.5, 29.8, 2.2, 32);
-  const floorMat = new THREE.MeshStandardMaterial({
+  // Shared hub & plot materials (updated cleanly across all 4 World Themes without altering layout)
+  const stoneDeckMat = new THREE.MeshStandardMaterial({
     map: textures.stoneFloor,
-    roughness: 0.74,
-    metalness: 0.1,
+    roughness: 0.72,
+    metalness: 0.12,
   });
-  const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.position.y = -1.1;
-  floor.receiveShadow = true;
-  group.add(floor);
-
+  const plotTurfMat = new THREE.MeshStandardMaterial({
+    map: textures.grassFloor,
+    color: 0xffffff,
+    roughness: 0.8,
+  });
+  const parapetStoneMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.65,
+    metalness: 0.2,
+  });
   const goldTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xfacc15,
-    roughness: 0.25,
+    color: 0xf2c653,
+    roughness: 0.24,
     metalness: 0.85,
   });
-  const outerCurb = new THREE.Mesh(new THREE.TorusGeometry(28.4, 0.28, 6, 48), goldTrimMat);
-  outerCurb.rotation.x = Math.PI / 2;
-  outerCurb.position.y = 0.05;
-  group.add(outerCurb);
-
-  // Glowing arcane rune mosaic on floor (offset +0.03 to prevent Z-fighting)
-  const runeMat = new THREE.MeshBasicMaterial({
-    map: textures.runeCircle,
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+  const rockMat = new THREE.MeshStandardMaterial({
+    map: textures.cliffRock,
+    roughness: 0.88,
   });
-  const runePlane = new THREE.Mesh(new THREE.PlaneGeometry(15, 15), runeMat);
-  runePlane.rotation.x = -Math.PI / 2;
-  runePlane.position.set(0, 0.03, -4.5);
-  group.add(runePlane);
-
-  // Perimeter stone parapet pillars, walls & crystal lanterns
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.68, metalness: 0.18 });
-  const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78, metalness: 0.14 });
+  const woodMat = new THREE.MeshStandardMaterial({
+    map: textures.woodPlank,
+    roughness: 0.76,
+  });
   const lanternMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: 0x38bdf8,
+    color: 0x35b9e8,
+    emissive: 0x35b9e8,
     emissiveIntensity: 1.65,
     roughness: 0.16,
   });
-
-  const pillarCount = 16;
-  for (let i = 0; i < pillarCount; i++) {
-    const angle = (i / pillarCount) * Math.PI * 2;
-    const px = Math.cos(angle) * 27.0;
-    const pz = Math.sin(angle) * 27.0;
-
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.65, 3.1, 1.65), pillarMat);
-    pillar.position.set(px, 1.55, pz);
-    pillar.lookAt(0, 1.55, 0);
-    pillar.castShadow = true;
-    group.add(pillar);
-
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.25, 1.95), goldTrimMat);
-    cap.position.set(px, 3.15, pz);
-    cap.lookAt(0, 3.15, 0);
-    group.add(cap);
-
-    if (i % 2 === 0) {
-      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), lanternMat);
-      crystal.position.set(px, 3.85, pz);
-      group.add(crystal);
-    }
-  }
-
-  // 4 Arcane Braziers framing the Courtyard Center
   const brazierMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: 0x0ea5e9,
-    emissiveIntensity: 1.9,
-    roughness: 0.15,
+    color: 0x45d69a,
+    emissive: 0x10b981,
+    emissiveIntensity: 1.85,
+    roughness: 0.16,
   });
-  const brazierCoords = [
-    [-7.5, -9.2],
-    [7.5, -9.2],
-    [-8.5, 3.5],
-    [8.5, 3.5],
-  ];
-  for (const [bx, bz] of brazierCoords) {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.75, 1.2, 6), darkStoneMat);
-    base.position.set(bx, 0.6, bz);
-    base.castShadow = true;
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.42, 0.35, 6), goldTrimMat);
-    bowl.position.set(bx, 1.35, bz);
-    const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), brazierMat);
-    flame.position.set(bx, 1.9, bz);
-    group.add(base, bowl, flame);
-    brazierFlames.push(flame);
-  }
+  const spireCrystalMat = new THREE.MeshStandardMaterial({
+    color: 0x9b6dff,
+    emissive: 0x7654d9,
+    emissiveIntensity: 1.7,
+    roughness: 0.15,
+    metalness: 0.25,
+  });
 
-  // Grand Stone Archway framing the Portal Promenade
-  const archL = new THREE.Mesh(new THREE.BoxGeometry(2.6, 12, 2.6), darkStoneMat);
-  archL.position.set(-16, 6, -15);
-  archL.castShadow = true;
-  const archR = archL.clone();
-  archR.position.x = 16;
-  const archTop = new THREE.Mesh(new THREE.BoxGeometry(34.6, 2.2, 2.8), pillarMat);
-  archTop.position.set(0, 12.6, -15);
-  const archCrest = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 0), goldTrimMat);
-  archCrest.position.set(0, 14.5, -15);
-  group.add(archL, archR, archTop, archCrest);
-
-  // Overhauled Wizard Tower Citadel Spire (north backdrop)
-  const spireBase = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 9.4, 24, 8), pillarMat);
-  spireBase.position.set(0, 12, -34);
-  spireBase.castShadow = true;
-  const spireBand = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.2, 1.1, 8), goldTrimMat);
-  spireBand.position.set(0, 18, -34);
-  const spireRoof = new THREE.Mesh(
-    new THREE.ConeGeometry(9.8, 12, 8),
-    new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.48, metalness: 0.24 }),
+  // =====================================================================
+  // 1. CENTRAL SHARED HUB (The Heart of the Game)
+  // =====================================================================
+  const hubFloor = new THREE.Mesh(
+    new THREE.CylinderGeometry(HUB_RADIUS, HUB_RADIUS + 1.4, 2.6, 48),
+    stoneDeckMat,
   );
-  spireRoof.position.set(0, 29.5, -34);
+  hubFloor.position.y = -1.3;
+  hubFloor.receiveShadow = true;
+  group.add(hubFloor);
 
-  // Glowing tower windows
-  for (let w = 0; w < 3; w++) {
-    const win = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.8, 0.4), lanternMat);
-    win.position.set((w - 1) * 3.4, 13.5, -26.2);
-    group.add(win);
-  }
+  // Under-citadel tapered floating rock base beneath Central Hub
+  const hubBelly = new THREE.Mesh(new THREE.ConeGeometry(HUB_RADIUS * 0.92, 18, 12), rockMat);
+  hubBelly.rotation.x = Math.PI;
+  hubBelly.position.y = -11.6;
+  group.add(hubBelly);
 
-  const spireOrb = new THREE.Mesh(
-    new THREE.OctahedronGeometry(2.1, 0),
-    new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.6,
-      roughness: 0.14,
+  // Raised golden ring curb along outer rim of Central Hub
+  const outerRimTorus = new THREE.Mesh(new THREE.TorusGeometry(HUB_RADIUS - 0.35, 0.26, 8, 60), goldTrimMat);
+  outerRimTorus.rotation.x = Math.PI / 2;
+  outerRimTorus.position.y = 0.08;
+  group.add(outerRimTorus);
+
+  // Glowing Outer Hub Walkway Rune Ring Accent
+  const hubRunePlane = new THREE.Mesh(
+    new THREE.RingGeometry(ARENA_DISK_RADIUS + 0.3, ARENA_DISK_RADIUS + 3.8, 48),
+    new THREE.MeshBasicMaterial({
+      color: 0x35b9e8,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     }),
   );
-  spireOrb.position.set(0, 38.2, -34);
+  hubRunePlane.rotation.x = -Math.PI / 2;
+  hubRunePlane.position.y = 0.025;
+  group.add(hubRunePlane);
 
-  const astrolabe1 = new THREE.Mesh(new THREE.TorusGeometry(3.4, 0.18, 8, 28), goldTrimMat);
-  astrolabe1.position.set(0, 38.2, -34);
-  const astrolabe2 = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.14, 8, 28), lanternMat);
-  astrolabe2.position.set(0, 38.2, -34);
-  astrolabe2.rotation.x = Math.PI / 3;
-  spireRings.push(astrolabe1, astrolabe2);
-  group.add(spireBase, spireBand, spireRoof, spireOrb, astrolabe1, astrolabe2);
+  // Center Rising Middle Combat Arena (50-layer vertical climb in the heart of the Hub)
+  const arenaModel = createRisingMiddleArenaModel(
+    stoneDeckMat,
+    parapetStoneMat,
+    goldTrimMat,
+    spireCrystalMat,
+    textures,
+    ARENA_DISK_RADIUS,
+    ARENA_LAYER_STEP_Y,
+    ARENA_LAYERS_PER_WORLD,
+  );
+  group.add(arenaModel.group);
 
-  // Distant floating blocky sky islands with glowing rune crystals
-  const grassMat = new THREE.MeshStandardMaterial({ map: textures.grassFloor, roughness: 0.84 });
-  const rockMat = new THREE.MeshStandardMaterial({ map: textures.cliffRock, roughness: 0.88 });
-  const crystalGlow = new THREE.MeshStandardMaterial({
+  // South Arena Challenge Interactive Zone
+  zones.push({
+    id: 'arena_challenge',
+    type: 'arena_challenge',
+    label: 'Middle Combat Arena',
+    actionHint: 'Press E to Start Wave Battle',
+    position: new THREE.Vector3(0, 0, ARENA_DISK_RADIUS + 2.2),
+    radius: 3.4,
+  });
+  socialObstacles.push({ x: 0, z: ARENA_DISK_RADIUS + 2.2, radius: 1.05 });
+
+  // 4 Inner Rim Braziers tucked between bridges around the Outer Walkway Ring (r = 16.0m)
+  for (const deg of [30, 150, 210, 330]) {
+    const a = (deg * Math.PI) / 180;
+    const bx = Math.cos(a) * 16.0;
+    const bz = Math.sin(a) * 16.0;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 1.05, 6), parapetStoneMat);
+    base.position.set(bx, 0.52, bz);
+    base.castShadow = true;
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.36, 0.3, 6), goldTrimMat);
+    bowl.position.set(bx, 1.15, bz);
+    const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), brazierMat);
+    flame.position.set(bx, 1.68, bz);
+    group.add(base, bowl, flame);
+    brazierFlames.push(flame);
+    socialObstacles.push({ x: bx, z: bz, radius: 0.95 });
+  }
+
+  // 6 Bridge Gateway Pillar Pairs & Perimeter Crystal Pillars on Central Hub Rim
+  for (const slot of HUB_PLOT_LAYOUTS) {
+    const gateR = HUB_RADIUS - 0.85;
+    const gateSpread = BRIDGE_VISUAL_HALF_WIDTH + 0.55;
+    for (const side of [-1, 1]) {
+      const px = slot.dirX * gateR + slot.tangentX * gateSpread * side;
+      const pz = slot.dirZ * gateR + slot.tangentZ * gateSpread * side;
+
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.35, 3.6, 1.35), parapetStoneMat);
+      pillar.position.set(px, 1.8, pz);
+      pillar.rotation.y = -slot.angleRad;
+      pillar.castShadow = true;
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.25, 1.6), goldTrimMat);
+      cap.position.set(px, 3.68, pz);
+      cap.rotation.y = -slot.angleRad;
+
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), lanternMat);
+      crystal.position.set(px, 4.45, pz);
+
+      group.add(pillar, cap, crystal);
+    }
+
+    // Hanging Arcane Banner below each bridge gateway rim
+    const bannerMat = new THREE.MeshStandardMaterial({ color: slot.accentHex, roughness: 0.55 });
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 0.14), bannerMat);
+    banner.position.set(slot.dirX * (HUB_RADIUS + 0.35), -1.35, slot.dirZ * (HUB_RADIUS + 0.35));
+    banner.rotation.y = Math.atan2(slot.dirX, slot.dirZ);
+    group.add(banner);
+  }
+
+  // Social Gathering Benches & Staff Racks placed cleanly between bridge sectors
+  // (Placed at 30°, 90° South, 150°, 210°, 330°; 270° North is reserved for the 4 World Portals)
+  for (const deg of [30, 90, 150, 210, 330]) {
+    const rad = (deg * Math.PI) / 180;
+    const bx = Math.cos(rad) * 19.2;
+    const bz = Math.sin(rad) * 19.2;
+    const socialGroup = createHubSocialBenchAndRack(woodMat, parapetStoneMat, spireCrystalMat);
+    socialGroup.position.set(bx, 0, bz);
+    socialGroup.rotation.y = Math.atan2(-bx, -bz);
+    socialGroup.scale.setScalar(0.88);
+    group.add(socialGroup);
+    socialObstacles.push({ x: bx, z: bz, radius: 1.55 });
+
+    // Crystal Finial Pillar flanking rim behind bench
+    const px = Math.cos(rad) * (HUB_RADIUS - 0.8);
+    const pz = Math.sin(rad) * (HUB_RADIUS - 0.8);
+    const rimPillar = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.6, 1.15), parapetStoneMat);
+    rimPillar.position.set(px, 1.3, pz);
+    const rimCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 0), spireCrystalMat);
+    rimCrystal.position.set(px, 3.15, pz);
+    group.add(rimPillar, rimCrystal);
+  }
+
+  // North World Travel Portal Crescent (4 Swirling Portals integrated into Shared Hub)
+  const portalMeta: {
+    pillarHex: number;
+    style: PortalWorldStyle;
+    type: InteractionPrompt['type'];
+  }[] = [
+    { pillarHex: 0x3f6212, style: 'forest', type: 'portal_area1' },
+    { pillarHex: 0x475569, style: 'ruins', type: 'portal_area2' },
+    { pillarHex: 0x1e1b4b, style: 'space', type: 'portal_area3' },
+    { pillarHex: 0xe2e8f0, style: 'heaven', type: 'portal_area4' },
+  ];
+
+  // Golden Grand Arch Crest behind the 4 World Portals on North Arc
+  const northCrestL = new THREE.Mesh(new THREE.BoxGeometry(1.2, 6.2, 1.2), parapetStoneMat);
+  northCrestL.position.set(-7.6, 3.1, -21.2);
+  const northCrestR = northCrestL.clone();
+  northCrestR.position.x = 7.6;
+  const northCrestTop = new THREE.Mesh(new THREE.BoxGeometry(16.4, 1.1, 1.4), parapetStoneMat);
+  northCrestTop.position.set(0, 6.5, -21.2);
+  const northCrestGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 0), goldTrimMat);
+  northCrestGem.position.set(0, 7.6, -21.2);
+  group.add(northCrestL, northCrestR, northCrestTop, northCrestGem);
+
+  WORLD_AREAS.forEach((area, idx) => {
+    const coord = PLOT_WORLD_PORTAL_COORDS[idx];
+    const meta = portalMeta[idx];
+    const colorNum = parseInt(area.themeColor.replace('#', ''), 16);
+    const portal = createPortalGateModel(colorNum, true, meta.pillarHex, meta.style, textures);
+    portal.group.position.set(coord.x, 0, coord.z);
+    portal.group.rotation.y = coord.rotY;
+    portal.group.scale.setScalar(0.68);
+    group.add(portal.group);
+
+    portalGates.push({
+      areaId: area.id,
+      group: portal.group,
+      core: portal.core,
+      floorCore: portal.floorCore,
+      trimMat: portal.trimMat,
+      themeColor: colorNum,
+    });
+
+    zones.push({
+      id: meta.type,
+      type: meta.type,
+      label: area.name,
+      actionHint: `Press E to Enter ${area.name}`,
+      position: new THREE.Vector3(coord.x, 0, coord.z),
+      radius: 3.1,
+    });
+  });
+
+  // =====================================================================
+  // 2. SIX RADIAL BRIDGES + SIX INDIVIDUAL PLAYER AREAS
+  // =====================================================================
+  for (const slot of HUB_PLOT_LAYOUTS) {
+    const bridge = buildConnectingBridge(slot, stoneDeckMat, parapetStoneMat, goldTrimMat, rockMat);
+    group.add(bridge.group);
+
+    const plotBuilt = buildPersonalPlayerPlot(
+      slot,
+      textures,
+      {
+        stoneDeckMat,
+        plotTurfMat,
+        parapetStoneMat,
+        goldTrimMat,
+        rockMat,
+        woodMat,
+      },
+      bridge.bridgeStripMat,
+    );
+    group.add(plotBuilt.plotObj.group);
+    plots.push(plotBuilt.plotObj);
+    zones.push(...plotBuilt.zones);
+  }
+
+  // =====================================================================
+  // 3. DISTANT DECORATIVE FLOATING SKY ISLANDS (Outer Scenic Horizon)
+  // =====================================================================
+  const islandTopMat = new THREE.MeshStandardMaterial({ color: 0x45d69a, roughness: 0.78 });
+  const islandCrystalMat = new THREE.MeshStandardMaterial({
     color: 0xc084fc,
     emissive: 0xa855f7,
     emissiveIntensity: 1.35,
     roughness: 0.2,
   });
-  const islandOffsets = [
-    [-46, 6.5, -24, 1.25],
-    [48, 9.5, -28, 1.45],
-    [-43, -2.5, 27, 1.05],
-    [44, 4.5, 24, 1.2],
-  ];
-  for (const [ix, iy, iz, scale] of islandOffsets) {
+  for (const [ix, iy, iz, scale] of [
+    [-76, 8, -44, 1.4],
+    [78, 11, -46, 1.55],
+    [-74, 2, 48, 1.25],
+    [76, 6, 46, 1.35],
+    [0, 14, -84, 1.65],
+    [0, -4, 82, 1.3],
+  ]) {
     const island = new THREE.Group();
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(7.2 * scale, 6.2 * scale, 1.8 * scale, 7), grassMat);
+    const top = new THREE.Mesh(
+      new THREE.CylinderGeometry(7.2 * scale, 6.2 * scale, 1.8 * scale, 7),
+      islandTopMat,
+    );
     const belly = new THREE.Mesh(new THREE.ConeGeometry(6.2 * scale, 8.6 * scale, 7), rockMat);
     belly.rotation.x = Math.PI;
     belly.position.y = -4.8 * scale;
-    const shard = new THREE.Mesh(new THREE.ConeGeometry(1.1 * scale, 4.2 * scale, 5), crystalGlow);
+    const shard = new THREE.Mesh(new THREE.ConeGeometry(1.1 * scale, 4.2 * scale, 5), islandCrystalMat);
     shard.position.set(0, 2.8 * scale, 0);
     island.add(top, belly, shard);
     island.position.set(ix, iy, iz);
@@ -231,419 +780,34 @@ export function buildWizardTowerEnvironment(textures: ProceduralTextureSet): Tow
     floatingIslands.push(island);
   }
 
-  // 1. Spell Rolling Altar (center)
-  const altar = createRollAltarModel();
-  altar.group.position.set(0, 0, -4.5);
-  group.add(altar.group);
-  zones.push({
-    id: 'roll_altar',
-    type: 'roll_altar',
-    label: 'Spell Rolling Altar',
-    actionHint: 'Press E to Roll Spells',
-    position: new THREE.Vector3(0, 0, -4.5),
-    radius: 4.2,
-  });
-
-  // 2. Loadout & Upgrades Tome (west)
-  const tome = createLoadoutTomeModel();
-  tome.group.position.set(-8.8, 0, -2.5);
-  group.add(tome.group);
-  zones.push({
-    id: 'loadout_tome',
-    type: 'loadout_tome',
-    label: 'Spellbook & Upgrades',
-    actionHint: 'Press E to Open Loadout & Upgrades',
-    position: new THREE.Vector3(-8.8, 0, -2.5),
-    radius: 3.6,
-  });
-
-  // 3. Training Dummy (east)
-  const dummy = createTrainingDummyModel(textures);
-  const dummyPos = new THREE.Vector3(9.6, 0, -2.5);
-  dummy.group.position.copy(dummyPos);
-  dummy.group.rotation.y = -0.45;
-  group.add(dummy.group);
-  zones.push({
-    id: 'training_dummy',
-    type: 'training_dummy',
-    label: 'Arcane Training Dummy',
-    actionHint: 'Cast spells (Left-Click) to test damage!',
-    position: dummyPos.clone(),
-    radius: 3.4,
-  });
-
-  // 4. Four Themed World Portals along north arc
-  const portalPlacements = [
-    { x: -11.2, z: -15.8, rotY: 0.34, pillarHex: 0x3f6212, type: 'portal_area1' as const },
-    { x: -3.8, z: -19.0, rotY: 0.11, pillarHex: 0x292524, type: 'portal_area2' as const },
-    { x: 3.8, z: -19.0, rotY: -0.11, pillarHex: 0x0369a1, type: 'portal_area3' as const },
-    { x: 11.2, z: -15.8, rotY: -0.34, pillarHex: 0x312e81, type: 'portal_area4' as const },
-  ];
-
-  WORLD_AREAS.forEach((area, idx) => {
-    const placement = portalPlacements[idx];
-    const colorNum = parseInt(area.themeColor.replace('#', ''), 16);
-    const portal = createPortalGateModel(colorNum, true, placement.pillarHex);
-    portal.group.position.set(placement.x, 0, placement.z);
-    portal.group.rotation.y = placement.rotY;
-    group.add(portal.group);
-    portalGates.push({
-      areaId: area.id,
-      group: portal.group,
-      core: portal.core,
-      themeColor: colorNum,
-    });
-
-    zones.push({
-      id: placement.type,
-      type: placement.type,
-      label: `${area.name}`,
-      actionHint: `Press E to Enter ${area.name}`,
-      position: new THREE.Vector3(placement.x, 0, placement.z),
-      radius: 3.8,
-    });
-  });
-
   return {
     group,
     zones,
-    dummyBody: dummy.dummyBody,
-    dummyPosition: dummyPos,
-    altarCrystal: altar.crystal,
-    altarRing: altar.ring,
-    tomeGroup: tome.tome,
+    plots,
     portalGates,
     brazierFlames,
-    spireRings,
+    middleArena: {
+      deckGroup: arenaModel.arenaDeckGroup,
+      layerColumnInst: arenaModel.layerColumnInst,
+      milestoneCollarInst: arenaModel.milestoneCollarInst,
+      barrierMesh: arenaModel.barrierMesh,
+      liftRings: arenaModel.liftRings,
+      obeliskCrystals: arenaModel.obeliskCrystals,
+      ascensionCrownGroup: arenaModel.ascensionCrownGroup,
+      spawnPoints: arenaModel.arenaSpawnPoints,
+      pedestalSignMesh: arenaModel.pedestalSignMesh,
+    },
+    hubThemeMaterials: {
+      stoneDeckMat,
+      plotTurfMat,
+      parapetStoneMat,
+      lanternMat,
+      brazierMat,
+      spireCrystalMat,
+      islandTopMat,
+      islandCrystalMat,
+    },
     floatingIslands,
-  };
-}
-
-export function buildArenaEnvironment(
-  areaId: ArenaAreaId,
-  textures: ProceduralTextureSet,
-): ArenaSceneObjects {
-  const group = new THREE.Group();
-  const zones: InteractiveZone[] = [];
-  const animatedProps: THREE.Object3D[] = [];
-  const dummyObj = new THREE.Object3D();
-
-  // Select ground texture & accent colors per area
-  const floorTex =
-    areaId === 'whispering_glade'
-      ? textures.grassFloor
-      : areaId === 'ember_caldera'
-        ? textures.volcanicFloor
-        : areaId === 'stormspire_ruins'
-          ? textures.frostFloor
-          : textures.astralFloor;
-
-  const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(145, 48),
-    new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: areaId === 'stormspire_ruins' ? 0.55 : 0.85,
-      metalness: areaId === 'astral_abyss' ? 0.25 : 0.05,
-    }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  group.add(ground);
-
-  const ringColor =
-    areaId === 'whispering_glade'
-      ? 0xa3e635
-      : areaId === 'ember_caldera'
-        ? 0xf97316
-        : areaId === 'stormspire_ruins'
-          ? 0x38bdf8
-          : 0xc084fc;
-
-  const ringPath = new THREE.Mesh(
-    new THREE.RingGeometry(33.2, 35.0, 48),
-    new THREE.MeshStandardMaterial({
-      color: ringColor,
-      emissive: areaId === 'ember_caldera' || areaId === 'astral_abyss' ? ringColor : 0x000000,
-      emissiveIntensity: areaId === 'ember_caldera' ? 1.2 : areaId === 'astral_abyss' ? 0.75 : 0,
-      roughness: 0.7,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    }),
-  );
-  ringPath.rotation.x = -Math.PI / 2;
-  ringPath.position.y = 0.03;
-  group.add(ringPath);
-
-  // Outer stepped cliff ring (distinct rock material per area)
-  const cliffMat =
-    areaId === 'ember_caldera'
-      ? new THREE.MeshStandardMaterial({ map: textures.basaltRock, roughness: 0.9 })
-      : areaId === 'stormspire_ruins'
-        ? new THREE.MeshStandardMaterial({ color: 0x0c4a6e, roughness: 0.6, metalness: 0.15 })
-        : areaId === 'astral_abyss'
-          ? new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.55, metalness: 0.35 })
-          : new THREE.MeshStandardMaterial({ map: textures.cliffRock, roughness: 0.9 });
-
-  const cliffCount = 36;
-  const cliffInst = new THREE.InstancedMesh(new THREE.BoxGeometry(7.8, 8.6, 6.8), cliffMat, cliffCount);
-  for (let i = 0; i < cliffCount; i++) {
-    const a = (i / cliffCount) * Math.PI * 2;
-    const dist = 42 + (i % 3) * 2.6;
-    dummyObj.position.set(Math.cos(a) * dist, 3.0 + (i % 2) * 1.5, Math.sin(a) * dist);
-    dummyObj.rotation.set(0, -a + (i % 5) * 0.14, 0);
-    const s = 0.85 + (i % 4) * 0.16;
-    dummyObj.scale.set(s, s * (0.9 + (i % 3) * 0.22), s);
-    dummyObj.updateMatrix();
-    cliffInst.setMatrixAt(i, dummyObj.matrix);
-  }
-  cliffInst.instanceMatrix.needsUpdate = true;
-  cliffInst.computeBoundingSphere();
-  cliffInst.receiveShadow = true;
-  group.add(cliffInst);
-
-  // Area-specific 3D Biomes & Landmarks
-  if (areaId === 'whispering_glade') {
-    const treeCount = 48;
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
-    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
-    const trunkInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.15, 4.4, 1.15), trunkMat, treeCount);
-    const canopyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(4.0, 3.8, 4.0), canopyMat, treeCount);
-    const tint = new THREE.Color();
-
-    for (let i = 0; i < treeCount; i++) {
-      const a = (i / treeCount) * Math.PI * 2 + 0.06;
-      const dist = 37 + (i % 3) * 3.8;
-      const scale = 0.85 + ((i * 7) % 30) / 100;
-      const tx = Math.cos(a) * dist;
-      const tz = Math.sin(a) * dist;
-
-      dummyObj.position.set(tx, 2.2 * scale, tz);
-      dummyObj.rotation.set(0, a, 0);
-      dummyObj.scale.setScalar(scale);
-      dummyObj.updateMatrix();
-      trunkInst.setMatrixAt(i, dummyObj.matrix);
-
-      dummyObj.position.set(tx, 5.2 * scale, tz);
-      dummyObj.rotation.set(0, a + 0.4, 0);
-      dummyObj.updateMatrix();
-      canopyInst.setMatrixAt(i, dummyObj.matrix);
-
-      tint.setHSL(0.32 + (i % 5) * 0.018, 0.72, 0.44 + (i % 3) * 0.06);
-      canopyInst.setColorAt(i, tint);
-    }
-    trunkInst.instanceMatrix.needsUpdate = true;
-    canopyInst.instanceMatrix.needsUpdate = true;
-    if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
-    trunkInst.computeBoundingSphere();
-    canopyInst.computeBoundingSphere();
-    trunkInst.castShadow = true;
-    canopyInst.castShadow = true;
-    group.add(trunkInst, canopyInst);
-
-    // Glowing Giant Mushrooms
-    const capMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 1.0,
-      roughness: 0.3,
-    });
-    const stemMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 });
-    for (const [mx, mz] of [[-18, -14], [20, -12], [-21, 12], [19, 14]]) {
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.4, 1.4, 6), stemMat);
-      stem.position.set(mx, 0.7, mz);
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(1.25, 0.8, 7), capMat);
-      cap.position.set(mx, 1.68, mz);
-      group.add(stem, cap);
-    }
-  } else if (areaId === 'ember_caldera') {
-    // Glowing outer lava moat
-    const lavaMoat = new THREE.Mesh(
-      new THREE.RingGeometry(35.0, 41.2, 48),
-      new THREE.MeshBasicMaterial({ color: 0xf97316, side: THREE.DoubleSide }),
-    );
-    lavaMoat.rotation.x = -Math.PI / 2;
-    lavaMoat.position.y = 0.04;
-    group.add(lavaMoat);
-
-    // Jagged obsidian basalt spires (InstancedMesh)
-    const spireCount = 36;
-    const spireMat = new THREE.MeshStandardMaterial({ map: textures.basaltRock, roughness: 0.75 });
-    const spireInst = new THREE.InstancedMesh(new THREE.ConeGeometry(2.2, 11.5, 5), spireMat, spireCount);
-    for (let i = 0; i < spireCount; i++) {
-      const a = (i / spireCount) * Math.PI * 2 + 0.08;
-      const dist = 37.5 + (i % 3) * 3.0;
-      const s = 0.8 + (i % 4) * 0.25;
-      dummyObj.position.set(Math.cos(a) * dist, 5.2 * s, Math.sin(a) * dist);
-      dummyObj.rotation.set((i % 2 === 0 ? 1 : -1) * 0.12, a, 0.08);
-      dummyObj.scale.set(s, s * 1.1, s);
-      dummyObj.updateMatrix();
-      spireInst.setMatrixAt(i, dummyObj.matrix);
-    }
-    spireInst.instanceMatrix.needsUpdate = true;
-    spireInst.computeBoundingSphere();
-    spireInst.castShadow = true;
-    group.add(spireInst);
-
-    // Glowing magma vents inside outer edges
-    const magmaMat = new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      emissive: 0xf97316,
-      emissiveIntensity: 1.85,
-      roughness: 0.2,
-    });
-    for (const [vx, vz] of [[-19, -14], [19, -13], [-21, 12], [20, 13]]) {
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.9, 0.7, 6), spireMat);
-      rim.position.set(vx, 0.35, vz);
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.2, 6), magmaMat);
-      core.position.set(vx, 0.65, vz);
-      group.add(rim, core);
-    }
-  } else if (areaId === 'stormspire_ruins') {
-    // Tall Ice Crystal Spires around the perimeter
-    const iceCount = 40;
-    const iceMat = new THREE.MeshStandardMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.7,
-      roughness: 0.15,
-      metalness: 0.25,
-    });
-    const iceInst = new THREE.InstancedMesh(new THREE.ConeGeometry(1.7, 10.5, 6), iceMat, iceCount);
-    for (let i = 0; i < iceCount; i++) {
-      const a = (i / iceCount) * Math.PI * 2;
-      const dist = 36.8 + (i % 3) * 3.2;
-      const s = 0.8 + (i % 4) * 0.24;
-      dummyObj.position.set(Math.cos(a) * dist, 4.8 * s, Math.sin(a) * dist);
-      dummyObj.rotation.set(0.08, a, -0.06);
-      dummyObj.scale.setScalar(s);
-      dummyObj.updateMatrix();
-      iceInst.setMatrixAt(i, dummyObj.matrix);
-    }
-    iceInst.instanceMatrix.needsUpdate = true;
-    iceInst.computeBoundingSphere();
-    group.add(iceInst);
-
-    // 4 Thunder Conductor Pylons with spinning electric orbs
-    const pylonStone = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5, metalness: 0.3 });
-    const voltMat = new THREE.MeshStandardMaterial({
-      color: 0xfef08a,
-      emissive: 0xfacc15,
-      emissiveIntensity: 1.9,
-      roughness: 0.15,
-    });
-    for (const [px, pz] of [[-18, -15], [18, -15], [-20, 12], [20, 12]]) {
-      const base = new THREE.Mesh(new THREE.BoxGeometry(1.6, 5.2, 1.6), pylonStone);
-      base.position.set(px, 2.6, pz);
-      base.castShadow = true;
-      const coil = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.14, 6, 16), iceMat);
-      coil.rotation.x = Math.PI / 2;
-      coil.position.set(px, 4.8, pz);
-      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.7, 0), voltMat);
-      orb.position.set(px, 6.2, pz);
-      group.add(base, coil, orb);
-      animatedProps.push(orb);
-    }
-  } else {
-    // Astral Abyss: Amethyst Crystal Monoliths + Orbiting Celestial Rings Overhead
-    const crystalCount = 34;
-    const crystalMat = new THREE.MeshStandardMaterial({
-      color: 0xc084fc,
-      emissive: 0x7e22ce,
-      emissiveIntensity: 0.95,
-      roughness: 0.18,
-      metalness: 0.35,
-    });
-    const crystalInst = new THREE.InstancedMesh(new THREE.OctahedronGeometry(2.3, 0), crystalMat, crystalCount);
-    for (let i = 0; i < crystalCount; i++) {
-      const a = (i / crystalCount) * Math.PI * 2;
-      const dist = 37.2 + (i % 3) * 3.5;
-      const s = 0.85 + (i % 4) * 0.25;
-      dummyObj.position.set(Math.cos(a) * dist, 4.5 + (i % 3) * 1.4, Math.sin(a) * dist);
-      dummyObj.rotation.set(i * 0.2, a, i * 0.15);
-      dummyObj.scale.set(s * 0.8, s * 1.6, s * 0.8);
-      dummyObj.updateMatrix();
-      crystalInst.setMatrixAt(i, dummyObj.matrix);
-    }
-    crystalInst.instanceMatrix.needsUpdate = true;
-    crystalInst.computeBoundingSphere();
-    group.add(crystalInst);
-
-    // Giant Celestial Sky Rings Overhead
-    const ringMatGold = new THREE.MeshStandardMaterial({
-      color: 0xfef08a,
-      emissive: 0xfacc15,
-      emissiveIntensity: 1.2,
-      roughness: 0.2,
-    });
-    const ringMatViolet = new THREE.MeshStandardMaterial({
-      color: 0xe879f9,
-      emissive: 0xc026d3,
-      emissiveIntensity: 1.35,
-      roughness: 0.2,
-    });
-    const skyRing1 = new THREE.Mesh(new THREE.TorusGeometry(28, 0.45, 8, 48), ringMatGold);
-    skyRing1.position.set(0, 26, 0);
-    skyRing1.rotation.x = Math.PI / 2.6;
-    const skyRing2 = new THREE.Mesh(new THREE.TorusGeometry(21, 0.38, 8, 48), ringMatViolet);
-    skyRing2.position.set(0, 26, 0);
-    skyRing2.rotation.y = Math.PI / 3;
-    group.add(skyRing1, skyRing2);
-    animatedProps.push(skyRing1, skyRing2);
-  }
-
-  // Return to Wizard Tower portal (South edge)
-  const returnPortal = createPortalGateModel(0x60a5fa, true, 0x334155);
-  returnPortal.group.position.set(0, 0, 27);
-  group.add(returnPortal.group);
-  zones.push({
-    id: 'portal_tower',
-    type: 'portal_tower',
-    label: 'Return to Wizard Tower',
-    actionHint: 'Press E to Return to Wizard Tower',
-    position: new THREE.Vector3(0, 0, 27),
-    radius: 3.8,
-  });
-
-  // Enemy Spawn Monoliths along North / East / West perimeter
-  const spawnPoints = [
-    new THREE.Vector3(-22, 0, -22),
-    new THREE.Vector3(0, 0, -27),
-    new THREE.Vector3(22, 0, -22),
-    new THREE.Vector3(-26, 0, 2),
-    new THREE.Vector3(26, 0, 2),
-  ];
-
-  const monolithStoneColor =
-    areaId === 'ember_caldera'
-      ? 0x292524
-      : areaId === 'stormspire_ruins'
-        ? 0x0c4a6e
-        : areaId === 'astral_abyss'
-          ? 0x1e1b4b
-          : 0x475569;
-  const monolithMat = new THREE.MeshStandardMaterial({ color: monolithStoneColor, roughness: 0.78 });
-  const runeTopMat = new THREE.MeshStandardMaterial({
-    color: ringColor,
-    emissive: ringColor,
-    emissiveIntensity: 1.5,
-  });
-
-  for (const sp of spawnPoints) {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.7, 1.35), monolithMat);
-    pillar.position.set(sp.x, 1.35, sp.z);
-    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 0), runeTopMat);
-    crystal.position.set(sp.x, 3.3, sp.z);
-    group.add(pillar, crystal);
-    animatedProps.push(crystal);
-  }
-
-  return {
-    areaId,
-    group,
-    zones,
-    portalCore: returnPortal.core,
-    spawnPoints,
-    animatedProps,
+    socialObstacles,
   };
 }

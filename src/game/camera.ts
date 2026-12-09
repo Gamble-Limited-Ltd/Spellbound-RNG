@@ -6,6 +6,7 @@ const _camDesired = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
+const _lookPoint = new THREE.Vector3();
 const _centerNdc = new THREE.Vector2(0, 0);
 
 export class ThirdPersonCameraController {
@@ -38,7 +39,14 @@ export class ThirdPersonCameraController {
 
   public requestLock() {
     if (document.pointerLockElement !== this.domElement) {
-      this.domElement.requestPointerLock?.();
+      try {
+        const res = this.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {});
+        }
+      } catch {
+        // Ignore pointer lock rejection in restricted/iframe contexts
+      }
     }
   }
 
@@ -127,7 +135,7 @@ export class ThirdPersonCameraController {
       .copy(_camTarget)
       .addScaledVector(_forward, -horizDist);
     _camDesired.y += vertOffset + 0.35;
-    _camDesired.y = Math.max(0.65, _camDesired.y);
+    _camDesired.y = Math.max(playerPos.y + 0.65, _camDesired.y);
 
     if (snap) {
       camera.position.copy(_camDesired);
@@ -139,15 +147,16 @@ export class ThirdPersonCameraController {
     }
 
     // Look slightly ahead of shoulder pivot along camera look ray
-    const lookPoint = _camTarget.clone().addScaledVector(_forward, 12);
-    lookPoint.y -= Math.sin(this.pitch) * 6;
-    camera.lookAt(lookPoint);
+    _lookPoint.copy(_camTarget).addScaledVector(_forward, 12);
+    _lookPoint.y -= Math.sin(this.pitch) * 6;
+    camera.lookAt(_lookPoint);
   }
 
   public computeAimPoint(
     camera: THREE.PerspectiveCamera,
     targets: THREE.Object3D[],
     maxRange: number,
+    groundY = 0,
   ): THREE.Vector3 {
     this.raycaster.setFromCamera(_centerNdc, camera);
     this.raycaster.far = maxRange + 8;
@@ -159,10 +168,10 @@ export class ThirdPersonCameraController {
       }
     }
 
-    // Fallback to ground plane intersection or maxRange along ray
+    // Fallback to active layer ground plane intersection or maxRange along ray
     const dir = this.raycaster.ray.direction;
     if (dir.y < -0.02) {
-      const t = -this.raycaster.ray.origin.y / dir.y;
+      const t = (groundY - this.raycaster.ray.origin.y) / dir.y;
       if (t > 1 && t < maxRange + 8) {
         return this.raycaster.ray.origin.clone().addScaledVector(dir, t);
       }

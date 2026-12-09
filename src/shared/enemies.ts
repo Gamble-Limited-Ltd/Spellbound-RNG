@@ -329,25 +329,28 @@ const AREA_ROSTERS: Record<
 export function buildWavePlan(areaId: ArenaAreaId, wave: number): WavePlan {
   const roster = AREA_ROSTERS[areaId];
   const isBossWave = wave % 5 === 0;
-  const hpScale = 1 + (wave - 1) * 0.22 + Math.floor((wave - 1) / 5) * 0.35;
-  const damageScale = 1 + (wave - 1) * 0.11;
-  const rewardScale = 1 + (wave - 1) * 0.18;
+  const tierWave = ((Math.max(1, wave) - 1) % 50) + 1;
+  const completedRealms = Math.floor((Math.max(1, wave) - 1) / 50);
+  const endlessBonus = Math.max(0, completedRealms - 3) * 0.4;
+  const hpScale = 1 + (tierWave - 1) * 0.16 + Math.floor((tierWave - 1) / 5) * 0.25 + endlessBonus;
+  const damageScale = 1 + (tierWave - 1) * 0.08 + endlessBonus * 0.35;
+  const rewardScale = 1 + (tierWave - 1) * 0.16 + completedRealms * 0.25;
 
   const entries: WaveSpawnEntry[] = [];
-  const swarmCount = Math.min(14, 3 + Math.floor(wave * 1.1));
+  const swarmCount = Math.min(12, 3 + Math.floor(tierWave * 0.45));
   entries.push({ archetype: roster.swarm, count: swarmCount });
 
   if (wave >= 2) {
     entries.push({
       archetype: roster.ranged,
-      count: Math.min(8, 1 + Math.floor(wave * 0.65)),
+      count: Math.min(7, 1 + Math.floor(tierWave * 0.3)),
     });
   }
 
   if (wave >= 3) {
     entries.push({
       archetype: roster.brute,
-      count: Math.min(5, Math.floor((wave - 1) * 0.45)),
+      count: Math.min(4, Math.floor((tierWave - 1) * 0.22)),
     });
   }
 

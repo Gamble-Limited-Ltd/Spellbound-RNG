@@ -51,6 +51,9 @@ interface FloatingText {
   life: number;
   maxLife: number;
   velocityY: number;
+  baseScaleX: number;
+  baseScaleY: number;
+  popScale: number;
   sprite: THREE.Sprite;
 }
 
@@ -165,6 +168,9 @@ export class VfxSystem {
         life: 0,
         maxLife: 0.85,
         velocityY: 1.8,
+        baseScaleX: 2.0,
+        baseScaleY: 0.68,
+        popScale: 1,
         sprite,
       });
     }
@@ -238,7 +244,7 @@ export class VfxSystem {
     slot.maxLife = duration;
     slot.maxRadius = maxRadius;
     slot.inward = inward;
-    slot.mesh.position.set(pos.x, 0.14, pos.z);
+    slot.mesh.position.set(pos.x, pos.y + 0.14, pos.z);
     slot.mesh.scale.setScalar(inward ? maxRadius : 0.2);
     slot.mesh.visible = true;
   }
@@ -286,6 +292,11 @@ export class VfxSystem {
     }
   }
 
+  public spawnCastFlare(pos: THREE.Vector3, colorHex: string, groundY = 0) {
+    this.spawnBurst(pos, colorHex, 9, 5.8);
+    this.spawnRing(new THREE.Vector3(pos.x, groundY, pos.z), 1.8, colorHex, 0.28, false);
+  }
+
   public spawnFloatingText(pos: THREE.Vector3, text: string, color = '#ffffff', isLarge = false) {
     const slot = this.floatingTexts.find((f) => !f.active);
     if (!slot) return;
@@ -295,27 +306,43 @@ export class VfxSystem {
     const canvas = tex.image as HTMLCanvasElement;
     const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.font = `800 ${isLarge ? 42 : 34}px Outfit, system-ui, sans-serif`;
+
+    const isCrit = isLarge && text.includes('!');
+    const fontSize = isCrit ? 48 : isLarge ? 36 : 26;
+    ctx.font = `800 ${fontSize}px "Fredoka", "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.lineWidth = isCrit ? 8 : isLarge ? 6 : 4;
+    ctx.strokeStyle = isCrit ? 'rgba(66, 20, 6, 0.96)' : 'rgba(9, 11, 28, 0.92)';
     ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
-    ctx.fillStyle = color;
+
+    if (isCrit) {
+      const grad = ctx.createLinearGradient(0, 12, 0, canvas.height - 12);
+      grad.addColorStop(0, '#fef08a');
+      grad.addColorStop(0.55, '#F2C653');
+      grad.addColorStop(1, '#f97316');
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = color;
+    }
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
     tex.needsUpdate = true;
 
     mat.opacity = 1;
     slot.active = true;
-    slot.life = 0.85;
-    slot.maxLife = 0.85;
-    slot.velocityY = 1.9;
+    slot.maxLife = isCrit ? 0.95 : isLarge ? 1.15 : 0.72;
+    slot.life = slot.maxLife;
+    slot.velocityY = isCrit ? 2.25 : isLarge ? 1.7 : 1.55;
+    slot.baseScaleX = isCrit ? 2.75 : isLarge ? 2.45 : 1.55;
+    slot.baseScaleY = isCrit ? 0.92 : isLarge ? 0.82 : 0.52;
+    slot.popScale = isCrit ? 1.48 : isLarge ? 1.2 : 1.04;
+
     slot.sprite.position.set(
-      pos.x + (Math.random() - 0.5) * 0.5,
-      pos.y + 1.8,
-      pos.z + (Math.random() - 0.5) * 0.5,
+      pos.x + (Math.random() - 0.5) * 0.45,
+      pos.y + (isLarge ? 2.15 : 1.75),
+      pos.z + (Math.random() - 0.5) * 0.45,
     );
-    slot.sprite.scale.set(isLarge ? 2.6 : 2.0, isLarge ? 0.88 : 0.68, 1);
+    slot.sprite.scale.set(slot.baseScaleX * slot.popScale, slot.baseScaleY * slot.popScale, 1);
     slot.sprite.visible = true;
   }
 
@@ -372,7 +399,9 @@ export class VfxSystem {
         continue;
       }
       f.sprite.position.y += f.velocityY * dt;
-      (f.sprite.material as THREE.SpriteMaterial).opacity = Math.min(1, (f.life / f.maxLife) * 1.4);
+      f.popScale = THREE.MathUtils.damp(f.popScale, 1.0, 14, dt);
+      f.sprite.scale.set(f.baseScaleX * f.popScale, f.baseScaleY * f.popScale, 1);
+      (f.sprite.material as THREE.SpriteMaterial).opacity = Math.min(1, (f.life / f.maxLife) * 1.45);
     }
   }
 
