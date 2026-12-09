@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Fredoka', system-ui, sans-serif;
+    --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-body);
+    user-select: none;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp dark outline for Roblox-style HUD titles & numbers */
+.rbx-text-outline {
+  text-shadow:
+    0 2px 0 #090d1a,
+    -1px -1px 0 #090d1a,
+    1px -1px 0 #090d1a,
+    -1px 1px 0 #090d1a,
+    1px 1px 0 #090d1a;
+}
+
+/* Chunky Roblox RPG 3D-beveled window surface */
+.rbx-panel {
+  background-color: #1c2541;
+  border: 3px solid #090d1a;
+  box-shadow:
+    0 7px 0 #090d1a,
+    inset 0 2px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Inset card slot inside Roblox windows */
+.rbx-card {
+  background-color: #131a30;
+  border: 2.5px solid #090d1a;
+  box-shadow:
+    0 3px 0 #090d1a,
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Glossy Roblox RPG 3D push buttons */
+.rbx-btn {
+  border: 3px solid #090d1a;
+  box-shadow:
+    0 4px 0 #090d1a,
+    inset 0 3px 0 rgba(255, 255, 255, 0.34);
+  transition: transform 80ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 80ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease;
+}
+
+.rbx-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.rbx-btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow:
+    0 1px 0 #090d1a,
+    inset 0 2px 0 rgba(255, 255, 255, 0.25);
+}
+
+.rbx-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.rbx-btn-green {
+  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+  color: #ffffff;
+}
+
+.rbx-btn-blue {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  color: #ffffff;
+}
+
+.rbx-btn-gold {
+  background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
+  color: #1e1b09;
+}
+
+.rbx-btn-purple {
+  background: linear-gradient(180deg, #c084fc 0%, #7e22ce 100%);
+  color: #ffffff;
+}
+
+.rbx-btn-red {
+  background: linear-gradient(180deg, #f87171 0%, #dc2626 100%);
+  color: #ffffff;
+}
+
+.rbx-btn-slate {
+  background: linear-gradient(180deg, #475569 0%, #334155 100%);
+  color: #ffffff;
+}
+
+/* Glossy sheen overlay for bars */
+.rbx-bar-gloss {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    rgba(0, 0, 0, 0.14) 51%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+/* Custom chunky dark scrollbar for Roblox inventory panels */
+.game-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.game-scroll::-webkit-scrollbar-track {
+  background: #0f1526;
+  border-radius: 4px;
+}
+
+.game-scroll::-webkit-scrollbar-thumb {
+  background: #3b4a7a;
+  border: 2px solid #0f1526;
+  border-radius: 6px;
+}
+
+.game-scroll::-webkit-scrollbar-thumb:hover {
+  background: #556ab0;
+}

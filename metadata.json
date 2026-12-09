@@ -1,0 +1,6 @@
+{
+  "name": "Spellbound RNG",
+  "description": "A 3D blocky fantasy spell-collecting survival simulator developed under Apexeal Studios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
